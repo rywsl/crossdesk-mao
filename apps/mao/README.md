@@ -28,6 +28,16 @@ python apps/mao/verify.py build/mao/mao-host-test.exe build/mao/fixture.exe
 
 Run the production host with `--self-test` to check the wire decoder, initial watch state and revocation before activating an update. This check never starts a desktop session. It returns a single JSON record with probe version 1 and input disabled. A test build refuses this command. Require an independently authenticated manifest and matching binary digest before running preflight.
 
+## Windows candidate staging
+
+Use the existing MinGW and nlohmann_json build environment. Run the following from a committed checkout. Choose an unused version directory, a sequence above the current signed channel and a future UTC expiry.
+
+```sh
+python apps/mao/stage_release.py build/mao/releases --version 0.1.0-rc.1 --sequence 1 --expires 2027-01-31T00:00:00Z
+```
+
+This builds a fresh x64 host from the staged source, checks imports, runs offline preflight and includes corresponding source plus notices. The test executable and any credentials are excluded. The version directory contains the executable, source-and-notices.zip and exact canonical manifest bytes. Keep signing and publication separate. If the PE file receives an OS signature, recompute size and SHA-256 before signing the manifest. Use an Ed25519 signature over the final manifest, then provide MAO with the manifest object, Base64 signature and temporary HTTPS download URL. The optional `--fallback` accepts an explicitly approved prior host digest. A candidate alone cannot authorize activation.
+
 ## Parent contract
 
 Only use this build as a child of a trusted, user-authorized parent. It trusts the inherited pipes. It cannot authenticate an arbitrary parent, obtain OS privileges, switch the authorized target or manage enrollment. The parent must keep a visible sharing indicator and a local revoke action. No credentials are required by the child.
