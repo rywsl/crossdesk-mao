@@ -116,3 +116,50 @@ finally:
     if fixture.poll() is None:
         fixture.kill()
         fixture.wait()
+
+# A semantic configuration action has no HWND or arbitrary Windows message
+# on the wire. Use a second isolated fixture with a real auto-checkbox.
+fixture = subprocess.Popen([fixture_path, "--checkbox"], stdout=subprocess.PIPE, text=True, **hidden)
+hwnd, pid, created = fixture.stdout.readline().strip().split()
+assert int(pid) == fixture.pid
+window = {"hwnd": int(hwnd), "pid": int(pid), "created": created}
+host = subprocess.Popen([host_path], stdin=subprocess.PIPE, stdout=subprocess.PIPE, **hidden,
+                        text=True, encoding="utf-8")
+epoch = 1
+target = {"target": "settings", "session": secrets.token_hex(24)}
+try:
+    call("bind", protocol="mao.crossdesk.local/1", window=window, agent=True, human=True)
+    box = [20, 96, 140, 120]
+    controls = lambda: call("capture", structure=True, checkboxes=True)
+    assert all("checked" not in item for item in call("capture", structure=True)["elements"])
+    first = controls()
+    toggle = {"role":"checkbox", "box":box, "enabled":True, "checked":False}
+    assert toggle in first["elements"] and "private" not in json.dumps(first["elements"])
+    call("enable_checkbox", False, actor="agent", seq=1, frame=first["frame"], box=box)
+    call("grant", actor="agent", frame=first["frame"])
+    fresh = controls()
+    call("enable_checkbox", False, actor="agent", seq=1, frame=fresh["frame"], box=[20,50,100,78])
+    assert toggle in controls()["elements"]
+    current = controls()
+    assert call("enable_checkbox", actor="agent", seq=2, frame=current["frame"], box=box)["status"] == "checked"
+    call("enable_checkbox", False, actor="agent", seq=2, frame=current["frame"], box=box)
+    current = controls()
+    assert {**toggle,"checked":True} in current["elements"]
+    call("enable_checkbox", False, actor="agent", seq=3, frame=current["frame"], box=box)
+    assert {**toggle,"checked":True} in controls()["elements"]
+    call("pause")
+    call("grant", actor="human", frame=controls()["frame"])
+    call("enable_checkbox", False, actor="human", seq=1, frame=controls()["frame"], box=box)
+    call("revoke")
+    assert host.wait(timeout=3) == 0
+    assert ui.GetForegroundWindow() == foreground and pointer() == before
+    assert ui.GetClipboardSequenceNumber() == clipboard
+    print("PASS scoped checkbox, read-back, duplicate and stale input, writer role and foreground")
+finally:
+    host.stdin.close()
+    if host.poll() is None:
+        host.kill()
+        host.wait()
+    if fixture.poll() is None:
+        fixture.kill()
+        fixture.wait()

@@ -48,6 +48,7 @@ class Window {
   Window(const Window&) = delete;
   Window& operator=(const Window&) = delete;
   ~Window() {
+    ForgetChecks();
     Release();
     if (Current()) RemovePropW(hwnd_, marker_.c_str());
     CloseHandle(process_);
@@ -78,15 +79,18 @@ class Window {
 
   // Capture only visible, in-client, same-process control geometry. Never
   // retrieve window captions, text values, automation IDs or native handles.
-  Json Structure(const RECT& size) const {
+  Json Structure(const RECT& size, bool checkboxes) {
     struct Sample {
       HWND parent;
       DWORD pid;
       RECT area;
       Json items;
+      Window* owner;
+      Clock::time_point deadline;
       unsigned scanned = 0;
       bool failed = false;
-    } sample{hwnd_, pid_, size, Json::array()};
+    } sample{hwnd_, pid_, size, Json::array(), checkboxes ? this : nullptr,
+             Clock::now() + std::chrono::milliseconds(200)};
     EnumChildWindows(hwnd_, [](HWND child, LPARAM value) -> BOOL {
       auto& s = *reinterpret_cast<Sample*>(value);
       if (++s.scanned > 1024 || s.items.size() >= 256) return FALSE;
@@ -109,8 +113,11 @@ class Window {
       if (rect.left < 0 || rect.top < 0 || rect.right > s.area.right || rect.bottom > s.area.bottom ||
           rect.left >= rect.right || rect.top >= rect.bottom) return TRUE;
       try {
-        s.items.push_back({{"role", role}, {"box", {rect.left, rect.top, rect.right, rect.bottom}},
-                           {"enabled", IsWindowEnabled(child) != FALSE}});
+        Json item = {{"role", role}, {"box", {rect.left, rect.top, rect.right, rect.bottom}},
+                     {"enabled", IsWindowEnabled(child) != FALSE}};
+        if (s.owner && Clock::now() < s.deadline && !_wcsicmp(name, L"Button"))
+          s.owner->ObserveCheck(child, rect, item);
+        s.items.push_back(std::move(item));
       } catch (...) { s.failed = true; return FALSE; }
       return TRUE;
     }, reinterpret_cast<LPARAM>(&sample));
@@ -118,7 +125,8 @@ class Window {
     return sample.items;
   }
 
-  Json Capture(bool structure) {
+  Json Capture(bool structure, bool checkboxes = false) {
+    ForgetChecks();
     auto size = Size();
     const int w = size.right, h = size.bottom;
     BITMAPINFO info{};
@@ -156,10 +164,32 @@ class Window {
     Require(rendered && !encoded.empty() && Current(), "capture_failed");
     last_ = size;
     Json result = {{"width", w}, {"height", h}, {"format", "bgrx32"}, {"pixels", std::move(encoded)}};
-    if (structure) result["elements"] = Structure(size);
+    if (structure) result["elements"] = Structure(size, checkboxes);
     auto after = Size();
     Require(after.right == w && after.bottom == h, "geometry_changed");
     return result;
+  }
+
+  // Only enable a previously observed, unambiguous standard checkbox.
+  // The parent cannot supply a window handle, message or arbitrary value.
+  bool EnableCheck(const Json& box) {
+    Require(box.is_array() && box.size() == 4 && !buttons_ && pressed_.empty(), "invalid_control");
+    const auto size = Size();
+    Require(size.right == last_.right && size.bottom == last_.bottom, "geometry_changed");
+    const Check* match = nullptr;
+    for (const auto& item : checks_) {
+      if (box != Json::array({item.box.left, item.box.top, item.box.right, item.box.bottom})) continue;
+      Require(!match, "ambiguous_control");
+      match = &item;
+    }
+    Require(match && match->eligible && Matches(*match, BST_UNCHECKED), "control_changed");
+    const auto target = *match;
+    DWORD_PTR ignored{};
+    const bool delivered = SendMessageTimeoutW(target.child, BM_CLICK, 0, 0,
+        SMTO_ABORTIFHUNG | SMTO_BLOCK | SMTO_ERRORONEXIT, 300, &ignored) != 0;
+    const bool changed = delivered && Matches(target, BST_CHECKED);
+    ForgetChecks();
+    return changed;
   }
 
   bool Deliver(UINT message, WPARAM word, LPARAM value) const {
@@ -178,6 +208,7 @@ class Window {
   }
 
   bool Input(const RemoteAction& action) {
+    ForgetChecks();
     auto size = Size();
     Require(size.right == last_.right && size.bottom == last_.bottom, "geometry_changed");
     if (action.type == ControlType::text_input) {
@@ -227,6 +258,46 @@ class Window {
   }
 
  private:
+  struct Check { HWND child; RECT box; bool eligible; };
+  std::vector<Check> checks_;
+
+  bool CheckState(HWND child, DWORD_PTR& state) const {
+    DWORD pid{};
+    wchar_t cls[32]{};
+    return Current() && GetParent(child) == hwnd_ && IsWindowVisible(child) &&
+      GetWindowThreadProcessId(child, &pid) == thread_ && pid == pid_ &&
+      GetClassNameW(child, cls, 32) && !_wcsicmp(cls, L"Button") &&
+      (GetWindowLongPtrW(child, GWL_STYLE) & BS_TYPEMASK) == BS_AUTOCHECKBOX &&
+      SendMessageTimeoutW(child, BM_GETCHECK, 0, 0,
+        SMTO_ABORTIFHUNG | SMTO_BLOCK | SMTO_ERRORONEXIT, 50, &state) &&
+      (state == BST_UNCHECKED || state == BST_CHECKED);
+  }
+  void ObserveCheck(HWND child, const RECT& box, Json& item) {
+    DWORD_PTR state{};
+    if (!CheckState(child, state) || GetPropW(child, marker_.c_str())) return;
+    checks_.push_back({child, box, IsWindowEnabled(hwnd_) && IsWindowEnabled(child) && state == BST_UNCHECKED});
+    if (!SetPropW(child, marker_.c_str(), process_)) { checks_.pop_back(); return; }
+    item["role"] = "checkbox";
+    item["checked"] = state == BST_CHECKED;
+  }
+  bool Matches(const Check& target, DWORD_PTR expected) const {
+    DWORD_PTR state{};
+    RECT rect{};
+    if (!CheckState(target.child, state) || state != expected ||
+        !GetWindowRect(target.child, &rect)) return false;
+    SetLastError(0);
+    if (!MapWindowPoints(nullptr, hwnd_, reinterpret_cast<POINT*>(&rect), 2) && GetLastError()) return false;
+    const POINT center{(rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2};
+    return EqualRect(&rect, &target.box) && IsWindowEnabled(target.child) && IsWindowEnabled(hwnd_) &&
+      ChildWindowFromPointEx(hwnd_, center, CWP_SKIPINVISIBLE) == target.child &&
+      GetPropW(target.child, marker_.c_str()) == process_ && Current();
+  }
+  void ForgetChecks() {
+    for (const auto& item : checks_)
+      if (GetPropW(item.child, marker_.c_str()) == process_) RemovePropW(item.child, marker_.c_str());
+    checks_.clear();
+  }
+
   HWND hwnd_{};
   DWORD pid_{}, thread_{};
   HANDLE process_{}, owner_{};

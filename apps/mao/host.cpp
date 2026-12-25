@@ -103,7 +103,8 @@ static int Run() {
               // PrintWindow can stall in an application. The watchdog must
               // still be able to drop the lease and release pressed keys.
               guard.unlock();
-              try { reply = window.Capture(config.value("agent", false) && msg.value("structure", false)); }
+              try { reply = window.Capture(config.value("agent", false) && msg.value("structure", false),
+                                           msg.value("checkboxes", false)); }
               catch (...) { guard.lock(); throw; }
               guard.lock();
               session.Check(msg);
@@ -116,6 +117,15 @@ static int Run() {
               if (!window.Release()) { session.Revoke(); throw std::runtime_error("release_unconfirmed"); }
             } else if (op == "heartbeat") {
               session.Authorize(msg, Clock::now(), false);
+            } else if (op == "enable_checkbox") {
+              Require(msg.value("actor", "") == "agent", "control_denied");
+              session.Authorize(msg, Clock::now(), true);
+              if (!window.EnableCheck(msg.at("box"))) {
+                session.Revoke();
+                window.Release();
+                throw std::runtime_error("effect_unknown");
+              }
+              reply["status"] = "checked";
             } else if (op == "input") {
               auto action = Decode(msg.at("packet"));
               session.Authorize(msg, Clock::now(), true);

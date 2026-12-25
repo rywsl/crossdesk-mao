@@ -50,4 +50,8 @@ The host checks the original process, UI thread and a per-host window property o
 
 With agent sharing authorized, an explicit capture request with `structure: true` includes up to 256 visible, in-bounds child controls. The response contains a coarse role, client bounds and enabled flag. The collector skips password edits and reads no captions, values or handles into the response. The authorized pixel stream can still contain private content. A control rectangle alone grants no input authority.
 
+For a reviewed application configuration recipe, also request `checkboxes: true`. Eligible native Windows auto-checkboxes then report `role: "checkbox"` and a boolean `checked` state. The host only reads direct children in the original process and UI thread. Ordinary captures omit this state.
+
+An authorized agent may send `enable_checkbox` with the observed `box`, current frame, epoch and next sequence number. The host checks the original control identity, geometry, enabled state and unchecked value again, sends one targeted click and reads the state back. This command cannot toggle an enabled setting off. Verify the setting with another capture and independently verify the application MCP identity before resuming work. An uncertain delivery revokes control. Never repeat it blindly.
+
 The current backend covers compatible Windows client windows only. It does not verify every application, supply a full desktop stream, or implement remote transport. Do not distribute this test build as a signed release.

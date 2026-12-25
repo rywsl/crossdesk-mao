@@ -49,7 +49,7 @@ static LRESULT CALLBACK Handler(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
   if (msg == WM_DESTROY) { PostQuitMessage(0); return 0; }
   return DefWindowProcW(hwnd, msg, w, l);
 }
-int main() {
+int main(int argc, char** argv) {
   SetProcessDPIAware();
   WNDCLASSW cls{};
   cls.lpfnWndProc = Handler;
@@ -67,6 +67,10 @@ int main() {
   editProcedure = reinterpret_cast<WNDPROC>(SetWindowLongPtrW(password, GWLP_WNDPROC,
                                                               reinterpret_cast<LONG_PTR>(EditFixture)));
   if (!editProcedure) return 3;
+  if (argc == 2 && std::string(argv[1]) == "--checkbox") {
+    if (!CreateWindowW(L"BUTTON", L"private setting", WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX,
+                       20, 96, 120, 24, hwnd, nullptr, cls.hInstance, nullptr)) return 3;
+  }
   ShowWindow(hwnd, SW_SHOWNOACTIVATE);
   FILETIME creation{}, exit{}, kernel{}, user{};
   if (!GetProcessTimes(GetCurrentProcess(), &creation, &exit, &kernel, &user)) return 3;
