@@ -26,7 +26,9 @@ class Window {
     pid_ = static_cast<DWORD>(pid);
     thread_ = GetWindowThreadProcessId(hwnd_, nullptr);
     process_ = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid_);
-    if (!process_ || !Current() || Creation() != binding.at("created").get<std::string>()) {
+    marker_ = L"MAO.CrossDesk.Window." + std::to_wstring(GetCurrentProcessId());
+    if (!process_ || !SameThread() || Creation() != binding.at("created").get<std::string>() ||
+        GetPropW(hwnd_, marker_.c_str()) || !SetPropW(hwnd_, marker_.c_str(), process_)) {
       if (process_) CloseHandle(process_);
       throw std::runtime_error("window_changed");
     }
@@ -34,9 +36,17 @@ class Window {
 
   Window(const Window&) = delete;
   Window& operator=(const Window&) = delete;
-  ~Window() { Release(); CloseHandle(process_); }
+  ~Window() {
+    Release();
+    if (Current()) RemovePropW(hwnd_, marker_.c_str());
+    CloseHandle(process_);
+  }
 
-  bool Current() const {
+  // Recreating a window in the same process and UI thread can reuse its HWND.
+  // The original window property disappears on destruction.
+  bool Current() const { return SameThread() && GetPropW(hwnd_, marker_.c_str()) == process_; }
+
+  bool SameThread() const {
     DWORD pid = 0;
     return process_ && WaitForSingleObject(process_, 0) == WAIT_TIMEOUT && thread_ &&
       GetWindowThreadProcessId(hwnd_, &pid) == thread_ && pid == pid_ && IsWindow(hwnd_);
@@ -54,7 +64,49 @@ class Window {
     return r;
   }
 
-  Json Capture() {
+  // Capture only visible, in-client, same-process control geometry. Never
+  // retrieve window captions, text values, automation IDs or native handles.
+  Json Structure(const RECT& size) const {
+    struct Sample {
+      HWND parent;
+      DWORD pid;
+      RECT area;
+      Json items;
+      unsigned scanned = 0;
+      bool failed = false;
+    } sample{hwnd_, pid_, size, Json::array()};
+    EnumChildWindows(hwnd_, [](HWND child, LPARAM value) -> BOOL {
+      auto& s = *reinterpret_cast<Sample*>(value);
+      if (++s.scanned > 1024 || s.items.size() >= 256) return FALSE;
+      DWORD pid{};
+      RECT rect{};
+      wchar_t name[64]{};
+      if (!GetWindowThreadProcessId(child, &pid) || pid != s.pid || !IsChild(s.parent, child) ||
+          !IsWindowVisible(child) || !GetClassNameW(child, name, 64) || !GetWindowRect(child, &rect)) return TRUE;
+      const char* role = nullptr;
+      if (!_wcsicmp(name, L"Button")) role = "button";
+      else if (!_wcsicmp(name, L"Edit") && !(GetWindowLongPtrW(child, GWL_STYLE) & ES_PASSWORD)) role = "textbox";
+      else if (!_wcsicmp(name, L"ComboBox")) role = "combobox";
+      else if (!_wcsicmp(name, L"ListBox")) role = "listbox";
+      else if (!_wcsicmp(name, L"SysTreeView32")) role = "tree";
+      else if (!_wcsicmp(name, L"SysListView32")) role = "list";
+      else if (!_wcsicmp(name, L"Static")) role = "label";
+      else return TRUE;
+      SetLastError(0);
+      if (!MapWindowPoints(nullptr, s.parent, reinterpret_cast<POINT*>(&rect), 2) && GetLastError()) return TRUE;
+      if (rect.left < 0 || rect.top < 0 || rect.right > s.area.right || rect.bottom > s.area.bottom ||
+          rect.left >= rect.right || rect.top >= rect.bottom) return TRUE;
+      try {
+        s.items.push_back({{"role", role}, {"box", {rect.left, rect.top, rect.right, rect.bottom}},
+                           {"enabled", IsWindowEnabled(child) != FALSE}});
+      } catch (...) { s.failed = true; return FALSE; }
+      return TRUE;
+    }, reinterpret_cast<LPARAM>(&sample));
+    Require(!sample.failed && Current(), "structure_unavailable");
+    return sample.items;
+  }
+
+  Json Capture(bool structure) {
     auto size = Size();
     const int w = size.right, h = size.bottom;
     BITMAPINFO info{};
@@ -91,7 +143,11 @@ class Window {
     DeleteDC(dc);
     Require(rendered && !encoded.empty() && Current(), "capture_failed");
     last_ = size;
-    return {{"width", w}, {"height", h}, {"format", "bgrx32"}, {"pixels", std::move(encoded)}};
+    Json result = {{"width", w}, {"height", h}, {"format", "bgrx32"}, {"pixels", std::move(encoded)}};
+    if (structure) result["elements"] = Structure(size);
+    auto after = Size();
+    Require(after.right == w && after.bottom == h, "geometry_changed");
+    return result;
   }
 
   bool Deliver(UINT message, WPARAM word, LPARAM value) const {
@@ -162,6 +218,7 @@ class Window {
   HWND hwnd_{};
   DWORD pid_{}, thread_{};
   HANDLE process_{};
+  std::wstring marker_;
   RECT last_{};
   LPARAM position_{};
   unsigned buttons_ = 0;

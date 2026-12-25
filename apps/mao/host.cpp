@@ -103,7 +103,7 @@ static int Run() {
               // PrintWindow can stall in an application. The watchdog must
               // still be able to drop the lease and release pressed keys.
               guard.unlock();
-              try { reply = window.Capture(); }
+              try { reply = window.Capture(config.value("agent", false) && msg.value("structure", false)); }
               catch (...) { guard.lock(); throw; }
               guard.lock();
               session.Check(msg);

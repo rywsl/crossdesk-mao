@@ -38,6 +38,10 @@ int main() {
   auto hwnd = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, cls.lpszClassName,
     L"MAO test", WS_POPUP, -31000, -31000, 320, 160, nullptr, nullptr, cls.hInstance, nullptr);
   if (!hwnd) return 2;
+  if (!CreateWindowW(L"BUTTON", L"private label", WS_CHILD | WS_VISIBLE, 20, 50, 80, 28,
+                     hwnd, nullptr, cls.hInstance, nullptr)) return 3;
+  if (!CreateWindowW(L"EDIT", L"private value", WS_CHILD | WS_VISIBLE | ES_PASSWORD, 130, 50, 120, 28,
+                     hwnd, nullptr, cls.hInstance, nullptr)) return 3;
   ShowWindow(hwnd, SW_SHOWNOACTIVATE);
   FILETIME creation{}, exit{}, kernel{}, user{};
   if (!GetProcessTimes(GetCurrentProcess(), &creation, &exit, &kernel, &user)) return 3;

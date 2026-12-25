@@ -48,7 +48,10 @@ def call(op, ok=True, **options):
 try:
     assert call("bind", protocol="mao.crossdesk.local/1", window=window, agent=True, human=True)["mode"] == "watch"
     assert call("capture", False, target="other")["error"] == "binding_changed"
-    first = call("capture")
+    assert "elements" not in call("capture")
+    first = call("capture", structure=True)
+    assert first["elements"] == [{"role":"button", "box":[20,50,100,78], "enabled":True}], first["elements"]
+    assert "private" not in json.dumps(first["elements"])
     assert (first["width"],first["height"]) == (320,160), (first["width"],first["height"])
     assert base64.b64decode(first["pixels"])[:3] == bytes([201,99,18]), base64.b64decode(first["pixels"])[:12]
     text = {"type":13, "text":"中文"}
@@ -74,6 +77,11 @@ try:
     time.sleep(5.3)
     call("heartbeat", False, actor="human", seq=2)
     assert call("capture")["writer"] == ""
+    # Emulate the loss of the original HWND property even with a matching PID and thread.
+    ui.RemovePropW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p]
+    ui.RemovePropW.restype = ctypes.c_void_p
+    assert ui.RemovePropW(int(hwnd), "MAO.CrossDesk.Window." + str(host.pid))
+    call("capture", False)
     call("revoke")
     assert host.wait(timeout=3) == 0
     assert ui.GetForegroundWindow() == foreground
