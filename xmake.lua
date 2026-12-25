@@ -147,3 +147,28 @@ if build_cli then
     end
     includes(path.join(source_dir, "apps/cli/xmake.lua"))
 end
+
+option("CROSSDESK_BUILD_MAO")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Build the MAO local window host without the desktop GUI")
+option_end()
+
+if has_config("CROSSDESK_BUILD_MAO") then
+    target("mao-crossdesk-host")
+        set_kind("binary")
+        add_deps("crossdesk_wire")
+        add_files(path.join(source_dir, "apps/mao/host.cpp"))
+        if is_plat("windows") then
+            add_syslinks("user32", "gdi32", "crypt32")
+        end
+    target_end()
+    if is_plat("windows") then
+        target("mao-window-fixture")
+            set_default(false)
+            set_kind("binary")
+            add_files(path.join(source_dir, "apps/mao/window_fixture.cpp"))
+            add_syslinks("user32", "gdi32")
+        target_end()
+    end
+end

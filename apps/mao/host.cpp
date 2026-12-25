@@ -1,0 +1,122 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "window.h"
+#include <iostream>
+#include <mutex>
+#include <thread>
+#include <atomic>
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#endif
+
+using namespace crossdesk::mao;
+
+static bool Read(Json& message) {
+  std::string line;
+  for (char c; std::cin.get(c);) {
+    if (c == '\n') {
+      message = Json::parse(line, nullptr, false);
+      return true;
+    }
+    if (line.size() >= 65536) return false;
+    line.push_back(c);
+  }
+  return false;
+}
+
+#ifdef _WIN32
+static int Run() {
+  // Only a pair of parent-owned pipes is supported. No TCP listener,
+  // autonomous startup, command execution or shared CrossDesk profile.
+  Require(GetFileType(GetStdHandle(STD_INPUT_HANDLE)) == FILE_TYPE_PIPE &&
+          GetFileType(GetStdHandle(STD_OUTPUT_HANDLE)) == FILE_TYPE_PIPE, "private_pipe_required");
+  _setmode(_fileno(stdout), _O_BINARY);
+  SetProcessDPIAware();
+  Json config;
+  Require(Read(config) && config.value("op", "") == "bind", "binding_required");
+  Session session(config);
+  Window window(config.at("window"));
+  window.Size();
+  std::mutex lock;
+  std::atomic<bool> done{false};
+  std::thread watchdog([&] {
+    while (!done.load()) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(50));
+      std::lock_guard<std::mutex> guard(lock);
+      if (session.Expire(Clock::now()) && !window.Release()) session.Revoke();
+      if (!window.Current()) session.Revoke();
+    }
+  });
+  std::cout << R"({"ok":true,"protocol":"mao.crossdesk.local/1","epoch":1,"mode":"watch"})" << std::endl;
+  try {
+    Json msg;
+    while (Read(msg)) {
+      Json reply;
+      bool quit = false;
+      {
+        std::unique_lock<std::mutex> guard(lock);
+        try {
+          if (session.Expire(Clock::now()) && !window.Release()) session.Revoke();
+          const auto op = msg.at("op").get<std::string>();
+          if (op == "revoke") {
+            session.Revoke();
+            quit = true;
+            Require(window.Release(), "release_unconfirmed");
+          } else {
+            session.Check(msg);
+            if (op == "capture") {
+              // PrintWindow can stall in an application. The watchdog must
+              // still be able to drop the lease and release pressed keys.
+              guard.unlock();
+              try { reply = window.Capture(); }
+              catch (...) { guard.lock(); throw; }
+              guard.lock();
+              session.Check(msg);
+              reply["frame"] = session.Captured(Clock::now());
+            } else if (op == "grant") {
+              window.Size();
+              session.Grant(msg, Clock::now());
+            } else if (op == "pause") {
+              session.Fence();
+              if (!window.Release()) { session.Revoke(); throw std::runtime_error("release_unconfirmed"); }
+            } else if (op == "heartbeat") {
+              session.Authorize(msg, Clock::now(), false);
+            } else if (op == "input") {
+              auto action = Decode(msg.at("packet"));
+              session.Authorize(msg, Clock::now(), true);
+              if (!window.Input(action)) {
+                session.Revoke();
+                window.Release();
+                throw std::runtime_error("effect_unknown");
+              }
+              reply["status"] = "dispatched";
+            } else throw std::runtime_error("unsupported_operation");
+          }
+          reply["ok"] = true;
+        } catch (const std::runtime_error& error) {
+          reply = {{"ok",false},{"error",error.what()}};
+        } catch (...) { reply = {{"ok",false},{"error","invalid_request"}}; }
+        reply["epoch"] = session.epoch();
+        reply["writer"] = session.writer();
+        quit = quit || session.revoked();
+      }
+      std::cout << reply.dump() << std::endl;
+      if (quit || !std::cout) break;
+    }
+  } catch (...) { /* Malformed input or peer loss must still release pressed keys. */ }
+  done = true;
+  watchdog.join();
+  return window.Release() ? 0 : 2;
+}
+#endif
+
+int main() {
+#ifdef _WIN32
+  try { return Run(); }
+  catch (const std::runtime_error& error) { std::cout << Json{{"ok",false},{"error",error.what()}}.dump() << std::endl; return 1; }
+  catch (...) { std::cout << R"({"ok":false,"error":"binding_unavailable"})" << std::endl; return 1; }
+#else
+  std::cout << R"({"ok":false,"error":"platform_unavailable"})" << std::endl;
+  return 1;
+#endif
+}

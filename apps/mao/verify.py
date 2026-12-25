@@ -1,0 +1,87 @@
+"""Verify MAO local IPC against a dedicated window on Windows."""
+import base64
+import ctypes
+import json
+import secrets
+import subprocess
+import sys
+import time
+
+host_path, fixture_path = sys.argv[1:]
+ui = ctypes.windll.user32
+ui.GetForegroundWindow.restype = ctypes.c_void_p
+ui.PostMessageW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_size_t, ctypes.c_ssize_t]
+fixture = subprocess.Popen([fixture_path], stdout=subprocess.PIPE, text=True)
+hwnd, pid, created = fixture.stdout.readline().strip().split()
+assert int(pid) == fixture.pid
+target = {"target": "test", "session": secrets.token_hex(24)}
+window = {"hwnd": int(hwnd), "pid": int(pid), "created": created}
+foreground = ui.GetForegroundWindow()
+class Point(ctypes.Structure):
+    _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
+def pointer():
+    position = Point()
+    assert ui.GetCursorPos(ctypes.byref(position))
+    return position.x, position.y
+before = pointer()
+clipboard = ui.GetClipboardSequenceNumber()
+host = subprocess.Popen([host_path], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                        text=True, encoding="utf-8")
+epoch = 1
+
+def call(op, ok=True, **options):
+    global epoch
+    message = {**target, "op":op, "epoch":epoch, **options}
+    host.stdin.write(json.dumps(message) + "\n")
+    host.stdin.flush()
+    reply = json.loads(host.stdout.readline())
+    assert reply["ok"] == ok, (op, reply.get("error"))
+    epoch = reply.get("epoch", epoch)
+    return reply
+
+try:
+    assert call("bind", protocol="mao.crossdesk.local/1", window=window, agent=True, human=True)["mode"] == "watch"
+    assert call("capture", False, target="other")["error"] == "binding_changed"
+    first = call("capture")
+    assert (first["width"],first["height"]) == (320,160), (first["width"],first["height"])
+    assert base64.b64decode(first["pixels"])[:3] == bytes([201,99,18]), base64.b64decode(first["pixels"])[:12]
+    text = {"type":13, "text":"中文"}
+    key = {"type":1, "keyboard":{"key_value":16, "flag":0}}
+    mouse = {"type":0, "mouse":{"flag":1, "x":0.5, "y":0.5, "s":0}}
+    call("input", False, actor="agent", packet=text, seq=1, frame=first["frame"])
+    call("grant", actor="agent", frame=first["frame"])
+    frame = call("capture")["frame"]
+    call("input", False, actor="human", packet=text, seq=1, frame=frame)
+    call("input", False, actor="agent", packet={"type":6}, seq=1, frame=frame)
+    call("input", actor="agent", packet=text, seq=1, frame=frame)
+    call("input", False, actor="agent", packet=text, seq=1, frame=frame)
+    second = call("capture")
+    assert base64.b64decode(second["pixels"])[:3] == bytes([34,150,120])
+    call("input", False, actor="agent", packet=key, seq=2, frame=frame)
+    call("input", actor="agent", packet=key, seq=2, frame=second["frame"])
+    old = epoch
+    call("pause")
+    call("input", False, actor="agent", packet=text, seq=3, epoch=old, frame=second["frame"])
+    call("grant", False, actor="human", frame=second["frame"])
+    call("grant", actor="human", frame=call("capture")["frame"])
+    call("input", actor="human", packet=mouse, seq=1, frame=call("capture")["frame"])
+    time.sleep(5.3)
+    call("heartbeat", False, actor="human", seq=2)
+    assert call("capture")["writer"] == ""
+    call("revoke")
+    assert host.wait(timeout=3) == 0
+    assert ui.GetForegroundWindow() == foreground
+    assert pointer() == before
+    assert ui.GetClipboardSequenceNumber() == clipboard
+    assert ui.PostMessageW(int(hwnd), 0x10, 0, 0)
+    assert fixture.wait(timeout=3) == 0
+    assert fixture.stdout.readline().strip() == "1 2 2"
+    print("PASS window capture, CrossDesk wire, Chinese text, epoch, replay, timeout, release, foreground, cursor, clipboard")
+finally:
+    host.stdin.close()
+    if host.poll() is None:
+        host.kill()
+        host.wait()
+    if fixture.poll() is None:
+        fixture.kill()
+        fixture.wait()
