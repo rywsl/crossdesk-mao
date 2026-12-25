@@ -5,6 +5,24 @@
 #include <iostream>
 #include <string>
 
+// The native Edit control can paint its password bullets asynchronously.
+// Keep the real class and style for enumeration but render the test field
+// deterministically so identical frames stay identical until actual input.
+static WNDPROC editProcedure;
+static LRESULT CALLBACK EditFixture(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
+  if (msg == WM_PRINT || msg == WM_PRINTCLIENT || msg == WM_PAINT || msg == WM_ERASEBKGND) {
+    PAINTSTRUCT ps{};
+    RECT rect{};
+    GetClientRect(hwnd, &rect);
+    auto dc = msg == WM_PAINT ? BeginPaint(hwnd, &ps) : reinterpret_cast<HDC>(w);
+    FillRect(dc, &rect, GetSysColorBrush(COLOR_WINDOW));
+    GdiFlush();
+    if (msg == WM_PAINT) EndPaint(hwnd, &ps);
+    return 1;
+  }
+  return CallWindowProcW(editProcedure, hwnd, msg, w, l);
+}
+
 static std::wstring contents;
 static int presses = 0, releases = 0;
 static LRESULT CALLBACK Handler(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
@@ -16,8 +34,11 @@ static LRESULT CALLBACK Handler(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
     auto brush = CreateSolidBrush(contents.empty() ? RGB(18, 99, 201) : RGB(120, 150, 34));
     FillRect(dc, &rect, brush);
     DeleteObject(brush);
+    RECT field{130, 50, 250, 78};
+    FillRect(dc, &field, GetSysColorBrush(COLOR_WINDOW));
     SetBkMode(dc, TRANSPARENT);
     TextOutW(dc, 10, 10, contents.c_str(), static_cast<int>(contents.size()));
+    GdiFlush();
     if (msg == WM_PAINT) EndPaint(hwnd, &ps);
     return 1;
   }
@@ -40,8 +61,12 @@ int main() {
   if (!hwnd) return 2;
   if (!CreateWindowW(L"BUTTON", L"private label", WS_CHILD | WS_VISIBLE, 20, 50, 80, 28,
                      hwnd, nullptr, cls.hInstance, nullptr)) return 3;
-  if (!CreateWindowW(L"EDIT", L"private value", WS_CHILD | WS_VISIBLE | ES_PASSWORD, 130, 50, 120, 28,
-                     hwnd, nullptr, cls.hInstance, nullptr)) return 3;
+  auto password = CreateWindowW(L"EDIT", L"private value", WS_CHILD | WS_VISIBLE | ES_PASSWORD, 130, 50, 120, 28,
+                                hwnd, nullptr, cls.hInstance, nullptr);
+  if (!password) return 3;
+  editProcedure = reinterpret_cast<WNDPROC>(SetWindowLongPtrW(password, GWLP_WNDPROC,
+                                                              reinterpret_cast<LONG_PTR>(EditFixture)));
+  if (!editProcedure) return 3;
   ShowWindow(hwnd, SW_SHOWNOACTIVATE);
   FILETIME creation{}, exit{}, kernel{}, user{};
   if (!GetProcessTimes(GetCurrentProcess(), &creation, &exit, &kernel, &user)) return 3;

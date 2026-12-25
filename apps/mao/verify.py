@@ -57,6 +57,10 @@ try:
     first = call("capture", structure=True)
     assert first["elements"] == [{"role":"button", "box":[20,50,100,78], "enabled":True}], first["elements"]
     assert "private" not in json.dumps(first["elements"])
+    for _ in range(20):
+        stable = call("capture", structure=True)
+        assert stable["pixels"] == first["pixels"] and stable["elements"] == first["elements"]
+        first = stable
     assert (first["width"],first["height"]) == (320,160), (first["width"],first["height"])
     assert base64.b64decode(first["pixels"])[:3] == bytes([201,99,18]), base64.b64decode(first["pixels"])[:12]
     text = {"type":13, "text":"中文"}
