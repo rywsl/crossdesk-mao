@@ -6,6 +6,7 @@ import secrets
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 host_path, fixture_path = sys.argv[1:]
 ui = ctypes.windll.user32
@@ -16,6 +17,11 @@ hwnd, pid, created = fixture.stdout.readline().strip().split()
 assert int(pid) == fixture.pid
 target = {"target": "test", "session": secrets.token_hex(24)}
 window = {"hwnd": int(hwnd), "pid": int(pid), "created": created}
+release = Path(host_path).with_name("mao-crossdesk-host.exe")
+if release.is_file() and release.resolve() != Path(host_path).resolve():
+    attempt = subprocess.run([str(release)], input=json.dumps({**target, "op":"bind",
+        "protocol":"mao.crossdesk.local/1", "window":window})+"\n", text=True, capture_output=True, timeout=3)
+    assert attempt.returncode == 1 and json.loads(attempt.stdout)["error"] == "local_selection_required"
 foreground = ui.GetForegroundWindow()
 class Point(ctypes.Structure):
     _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]

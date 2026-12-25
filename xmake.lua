@@ -160,10 +160,18 @@ if has_config("CROSSDESK_BUILD_MAO") then
         add_deps("crossdesk_wire")
         add_files(path.join(source_dir, "apps/mao/host.cpp"))
         if is_plat("windows") then
-            add_syslinks("user32", "gdi32", "crypt32")
+            add_syslinks("user32", "gdi32", "crypt32", "shell32")
         end
     target_end()
     if is_plat("windows") then
+        target("mao-host-test")
+            set_default(false)
+            set_kind("binary")
+            add_deps("crossdesk_wire")
+            add_defines("MAO_TEST_WINDOW")
+            add_files(path.join(source_dir, "apps/mao/host.cpp"))
+            add_syslinks("user32", "gdi32", "crypt32", "shell32")
+        target_end()
         target("mao-window-fixture")
             set_default(false)
             set_kind("binary")

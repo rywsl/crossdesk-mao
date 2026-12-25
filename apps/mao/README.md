@@ -5,28 +5,30 @@ Build the MAO component separately from the desktop GUI. The target links the fo
 ```sh
 xmake f --CROSSDESK_BUILD_DESKTOP=n --CROSSDESK_BUILD_CLI=n --CROSSDESK_BUILD_MAO=y
 xmake build mao-crossdesk-host
+xmake build mao-host-test
 xmake build mao-window-fixture
 ```
 
 The Windows test takes paths to the two executables and creates its own offscreen window. Run it on an idle desktop because it compares pointer, clipboard sequence and foreground window before and after the test.
 
 ```sh
-python apps/mao/verify.py path/to/mao-crossdesk-host.exe path/to/mao-window-fixture.exe
+python apps/mao/verify.py path/to/mao-host-test.exe path/to/mao-window-fixture.exe
 ```
 
 For a standalone MinGW build, use the existing nlohmann_json 3.11.3 header under the include directory and run from the repository root.
 
 ```sh
-g++ -std=c++17 -O1 -static -Ibuild/mao/include -Ilibs/wire/include apps/mao/host.cpp libs/wire/src/remote_action.cpp -o build/mao/mao-crossdesk-host.exe -lcrypt32 -lgdi32 -luser32
+g++ -std=c++17 -O1 -static -Ibuild/mao/include -Ilibs/wire/include apps/mao/host.cpp libs/wire/src/remote_action.cpp -o build/mao/mao-crossdesk-host.exe -lcrypt32 -lgdi32 -luser32 -lshell32
+g++ -std=c++17 -O1 -static -DMAO_TEST_WINDOW -Ibuild/mao/include -Ilibs/wire/include apps/mao/host.cpp libs/wire/src/remote_action.cpp -o build/mao/mao-host-test.exe -lcrypt32 -lgdi32 -luser32 -lshell32
 g++ -std=c++17 -static apps/mao/window_fixture.cpp -o build/mao/fixture.exe -luser32 -lgdi32
-python apps/mao/verify.py build/mao/mao-crossdesk-host.exe build/mao/fixture.exe
+python apps/mao/verify.py build/mao/mao-host-test.exe build/mao/fixture.exe
 ```
 
 ## Parent contract
 
 Only use this build as a child of a trusted, user-authorized parent. It trusts the inherited pipes. It cannot authenticate an arbitrary parent, obtain system consent, discover windows, select another window or manage enrollment. The parent must keep a visible sharing indicator and a local revoke action. No credentials are required by the child.
 
-Exchange one JSON object per line. Bind once with protocol `mao.crossdesk.local/1`, an opaque session identifier, a target reference, allowed writer roles and a window identity containing the handle, process ID and decimal process creation time. Each subsequent request carries session, target and epoch. The default mode is watch. Capture returns client pixels in top-down BGRX32 and a frame number. The parent must check that the target is compatible with PrintWindow. Blank or stale pixels cannot attest to application state.
+Exchange one JSON object per line. Bind once with protocol `mao.crossdesk.local/1`, an opaque session identifier, a target reference, and allowed writer roles. The release build rejects a handle supplied by the caller. Select a window locally with Ctrl+Shift+F10 and confirm its title. A notification icon and Ctrl+Shift+F12 emergency stop are required. Only the separate MAO_TEST_WINDOW test binary accepts the fixture identity containing its handle, PID and decimal process creation time. Never package the test binary for distribution. Each subsequent request carries session, target and epoch. The default mode is watch. Capture returns client pixels in top-down BGRX32 and a frame number. The parent must check that the target is compatible with PrintWindow. Blank or stale pixels cannot attest to application state.
 
 Grant one writer against a fresh frame. The grant changes epoch and requires a fresh capture before input. Number heartbeat and input commands consecutively from one. Input contains a CrossDesk RemoteAction packet with normalized coordinates, a virtual key or committed text. A delivery acknowledgement does not certify an application effect. Pause drops the writer and releases held input before returning. Expiration after five seconds also releases input. Revoke ends the process. The parent must not retry an uncertain input and must not auto-resume after a disconnect.
 

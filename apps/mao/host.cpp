@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "window.h"
+#include "consent.h"
+#include <future>
+#include <memory>
 #include <iostream>
 #include <mutex>
 #include <thread>
@@ -35,18 +38,50 @@ static int Run() {
   Json config;
   Require(Read(config) && config.value("op", "") == "bind", "binding_required");
   Session session(config);
-  Window window(config.at("window"));
+#if defined(MAO_TEST_WINDOW)
+  auto test = config.at("window");
+  wchar_t name[128]{};
+  GetClassNameW(reinterpret_cast<HWND>(Number(test, "hwnd")), name, 128);
+  Require(std::wstring(name) == L"MaoTestWindow", "test_window_required");
+  Window window(test);
+#else
+  Require(!config.contains("window"), "local_selection_required");
+  Window window(ChooseWindow(config.value("agent", false)));
+#endif
   window.Size();
   std::mutex lock;
   std::atomic<bool> done{false};
+  std::promise<bool> ready;
+  auto started = ready.get_future();
   std::thread watchdog([&] {
+#ifndef MAO_TEST_WINDOW
+    std::unique_ptr<SharingIndicator> indicator;
+    try {
+      Require(RegisterHotKey(nullptr, 2, MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, VK_F12), "shortcut_unavailable");
+      indicator = std::make_unique<SharingIndicator>();
+    } catch (...) { ready.set_value(false); return; }
+#endif
+    ready.set_value(true);
     while (!done.load()) {
       std::this_thread::sleep_for(std::chrono::milliseconds(50));
       std::lock_guard<std::mutex> guard(lock);
+#ifndef MAO_TEST_WINDOW
+      MSG message;
+      if (PeekMessageW(&message, nullptr, WM_HOTKEY, WM_HOTKEY, PM_REMOVE)) {
+        session.Revoke();
+        window.Release();
+        indicator.reset();
+        ExitProcess(0);
+      }
+#endif
       if (session.Expire(Clock::now()) && !window.Release()) session.Revoke();
       if (!window.Current()) session.Revoke();
     }
   });
+  if (!started.get()) {
+    watchdog.join();
+    throw std::runtime_error("emergency_stop_unavailable");
+  }
   std::cout << R"({"ok":true,"protocol":"mao.crossdesk.local/1","epoch":1,"mode":"watch"})" << std::endl;
   try {
     Json msg;
