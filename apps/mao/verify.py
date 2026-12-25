@@ -12,20 +12,21 @@ host_path, fixture_path = sys.argv[1:]
 ui = ctypes.windll.user32
 ui.GetForegroundWindow.restype = ctypes.c_void_p
 ui.PostMessageW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_size_t, ctypes.c_ssize_t]
-fixture = subprocess.Popen([fixture_path], stdout=subprocess.PIPE, text=True)
+hidden = {"creationflags": subprocess.CREATE_NO_WINDOW}
+fixture = subprocess.Popen([fixture_path], stdout=subprocess.PIPE, text=True, **hidden)
 hwnd, pid, created = fixture.stdout.readline().strip().split()
 assert int(pid) == fixture.pid
 target = {"target": "test", "session": secrets.token_hex(24)}
 window = {"hwnd": int(hwnd), "pid": int(pid), "created": created}
 release = Path(host_path).with_name("mao-crossdesk-host.exe")
-assert subprocess.run([host_path, "--self-test"], capture_output=True, timeout=5).returncode == 2
+assert subprocess.run([host_path, "--self-test"], capture_output=True, timeout=5, **hidden).returncode == 2
 if release.is_file() and release.resolve() != Path(host_path).resolve():
-    check = subprocess.run([str(release), "--self-test"], capture_output=True, timeout=5)
+    check = subprocess.run([str(release), "--self-test"], capture_output=True, timeout=5, **hidden)
     assert check.returncode == 0 and json.loads(check.stdout) == {
         "component": "host", "protocol": "mao.crossdesk.local/1", "probe": 1, "input": False,
     }
     attempt = subprocess.run([str(release)], input=json.dumps({**target, "op":"bind",
-        "protocol":"mao.crossdesk.local/1", "window":window})+"\n", text=True, capture_output=True, timeout=3)
+        "protocol":"mao.crossdesk.local/1", "window":window})+"\n", text=True, capture_output=True, timeout=3, **hidden)
     assert attempt.returncode == 1 and json.loads(attempt.stdout)["error"] == "local_selection_required"
 foreground = ui.GetForegroundWindow()
 class Point(ctypes.Structure):
@@ -36,7 +37,7 @@ def pointer():
     return position.x, position.y
 before = pointer()
 clipboard = ui.GetClipboardSequenceNumber()
-host = subprocess.Popen([host_path], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+host = subprocess.Popen([host_path], stdin=subprocess.PIPE, stdout=subprocess.PIPE, **hidden,
                         text=True, encoding="utf-8")
 epoch = 1
 
@@ -52,6 +53,10 @@ def call(op, ok=True, **options):
 
 try:
     assert call("bind", protocol="mao.crossdesk.local/1", window=window, agent=True, human=True)["mode"] == "watch"
+    competing = subprocess.run([host_path], input=json.dumps({
+        "op":"bind","protocol":"mao.crossdesk.local/1","window":window,"session":secrets.token_hex(24),
+        "target":"different-machine","agent":True,"human":True})+"\n", text=True, capture_output=True, timeout=3, **hidden)
+    assert competing.returncode == 1 and json.loads(competing.stdout)["error"] == "window_in_use"
     assert call("capture", False, target="other")["error"] == "binding_changed"
     assert "elements" not in call("capture")
     first = call("capture", structure=True)
@@ -93,6 +98,9 @@ try:
     call("capture", False)
     call("revoke")
     assert host.wait(timeout=3) == 0
+    rebound = subprocess.run([host_path], input=json.dumps({**target,"op":"bind",
+        "protocol":"mao.crossdesk.local/1","window":window})+"\n", text=True, capture_output=True, timeout=3, **hidden)
+    assert rebound.returncode == 0 and json.loads(rebound.stdout)["mode"] == "watch"
     assert ui.GetForegroundWindow() == foreground
     assert pointer() == before
     assert ui.GetClipboardSequenceNumber() == clipboard

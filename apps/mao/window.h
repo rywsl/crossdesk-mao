@@ -27,10 +27,21 @@ class Window {
     thread_ = GetWindowThreadProcessId(hwnd_, nullptr);
     process_ = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid_);
     marker_ = L"MAO.CrossDesk.Window." + std::to_wstring(GetCurrentProcessId());
-    if (!process_ || !SameThread() || Creation() != binding.at("created").get<std::string>() ||
-        GetPropW(hwnd_, marker_.c_str()) || !SetPropW(hwnd_, marker_.c_str(), process_)) {
+    try {
+      Require(process_ && SameThread() && Creation() == binding.at("created").get<std::string>(), "window_changed");
+      // One native owner per real window, independent of session aliases.
+      // Subscribers must go through that host's existing authority.
+      const auto key = L"Local\\MAO.CrossDesk.WindowOwner." + std::to_wstring(pid_) + L"." +
+                       std::to_wstring(reinterpret_cast<std::uintptr_t>(hwnd_));
+      owner_ = CreateMutexW(nullptr, FALSE, key.c_str());
+      const auto status = GetLastError();
+      Require(owner_ && status != ERROR_ALREADY_EXISTS, "window_in_use");
+      Require(SameThread() && !GetPropW(hwnd_, marker_.c_str()) &&
+              SetPropW(hwnd_, marker_.c_str(), process_), "window_changed");
+    } catch (...) {
+      if (owner_) CloseHandle(owner_);
       if (process_) CloseHandle(process_);
-      throw std::runtime_error("window_changed");
+      throw;
     }
   }
 
@@ -40,6 +51,7 @@ class Window {
     Release();
     if (Current()) RemovePropW(hwnd_, marker_.c_str());
     CloseHandle(process_);
+    CloseHandle(owner_);
   }
 
   // Recreating a window in the same process and UI thread can reuse its HWND.
@@ -217,7 +229,7 @@ class Window {
  private:
   HWND hwnd_{};
   DWORD pid_{}, thread_{};
-  HANDLE process_{};
+  HANDLE process_{}, owner_{};
   std::wstring marker_;
   RECT last_{};
   LPARAM position_{};

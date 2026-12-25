@@ -25,7 +25,8 @@ JSON_HEADER = "build/mao/include/nlohmann/json.hpp"
 
 
 def run(*args, cwd=ROOT):
-    return subprocess.run(args, cwd=cwd, capture_output=True, check=True, timeout=180).stdout.decode("utf8").strip()
+    return subprocess.run(args, cwd=cwd, capture_output=True, check=True, timeout=180,
+                          creationflags=subprocess.CREATE_NO_WINDOW).stdout.decode("utf8").strip()
 
 
 def digest(path):
