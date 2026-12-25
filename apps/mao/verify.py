@@ -18,7 +18,12 @@ assert int(pid) == fixture.pid
 target = {"target": "test", "session": secrets.token_hex(24)}
 window = {"hwnd": int(hwnd), "pid": int(pid), "created": created}
 release = Path(host_path).with_name("mao-crossdesk-host.exe")
+assert subprocess.run([host_path, "--self-test"], capture_output=True, timeout=5).returncode == 2
 if release.is_file() and release.resolve() != Path(host_path).resolve():
+    check = subprocess.run([str(release), "--self-test"], capture_output=True, timeout=5)
+    assert check.returncode == 0 and json.loads(check.stdout) == {
+        "component": "host", "protocol": "mao.crossdesk.local/1", "probe": 1, "input": False,
+    }
     attempt = subprocess.run([str(release)], input=json.dumps({**target, "op":"bind",
         "protocol":"mao.crossdesk.local/1", "window":window})+"\n", text=True, capture_output=True, timeout=3)
     assert attempt.returncode == 1 and json.loads(attempt.stdout)["error"] == "local_selection_required"

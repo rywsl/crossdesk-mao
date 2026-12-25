@@ -145,8 +145,25 @@ static int Run() {
 }
 #endif
 
-int main() {
+int main(int argc, char** argv) {
 #ifdef _WIN32
+  // Offline compatibility check. This path cannot bind a session or open a window.
+  if (argc == 2 && std::string(argv[1]) == "--self-test") {
+#if defined(MAO_TEST_WINDOW)
+    return 2;
+#else
+    try {
+      Session probe({{"protocol", "mao.crossdesk.local/1"}, {"session","offline-compatibility-check"}, {"target","none"}});
+      const auto action = Decode({{"type", 13u}, {"text", "probe"}});
+      Require(action.text == "probe" && !probe.active() && probe.epoch() == 1, "probe_failed");
+      probe.Revoke();
+      Require(probe.revoked() && !probe.active(), "probe_failed");
+      std::cout << R"({"component":"host","protocol":"mao.crossdesk.local/1","probe":1,"input":false})" << std::endl;
+      return 0;
+    } catch (...) { return 2; }
+#endif
+  }
+  if (argc != 1) return 2;
   try { return Run(); }
   catch (const std::runtime_error& error) { std::cout << Json{{"ok",false},{"error",error.what()}}.dump() << std::endl; return 1; }
   catch (...) { std::cout << R"({"ok":false,"error":"binding_unavailable"})" << std::endl; return 1; }

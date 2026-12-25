@@ -24,6 +24,10 @@ g++ -std=c++17 -static apps/mao/window_fixture.cpp -o build/mao/fixture.exe -lus
 python apps/mao/verify.py build/mao/mao-host-test.exe build/mao/fixture.exe
 ```
 
+## Release preflight
+
+Run the production host with `--self-test` to check the wire decoder, initial watch state and revocation before activating an update. This check never starts a desktop session. It returns a single JSON record with probe version 1 and input disabled. A test build refuses this command. Require an independently authenticated manifest and matching binary digest before running preflight.
+
 ## Parent contract
 
 Only use this build as a child of a trusted, user-authorized parent. It trusts the inherited pipes. It cannot authenticate an arbitrary parent, obtain OS privileges, switch the authorized target or manage enrollment. The parent must keep a visible sharing indicator and a local revoke action. No credentials are required by the child.
