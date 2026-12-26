@@ -23,6 +23,7 @@ import time
 import urllib.error
 import urllib.request
 import uuid
+import base64
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
@@ -76,6 +77,36 @@ def request(method: str, url: str, body: bytes | None = None) -> urllib.request.
     return urllib.request.urlopen(urllib.request.Request(url, data=body, method=method), timeout=30)
 
 
+def sign_manifest(payload: bytes) -> tuple[str, str, object]:
+    """Create an ephemeral Ed25519 signature for local acceptance only."""
+    try:
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+        private = Ed25519PrivateKey.generate()
+        signature = private.sign(payload)
+        public = private.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+        return base64.b64encode(signature).decode(), base64.b64encode(public).decode(), private
+    except ImportError:
+        try:
+            from nacl.signing import SigningKey
+            private = SigningKey.generate()
+            signature = private.sign(payload).signature
+            return base64.b64encode(signature).decode(), base64.b64encode(bytes(private.verify_key)).decode(), private
+        except ImportError as error:
+            raise RuntimeError("local signed acceptance requires Python cryptography or pynacl") from error
+
+
+def verify_manifest_signature(payload: bytes, signature: str, public_key: str) -> None:
+    signed = base64.b64decode(signature, validate=True)
+    public = base64.b64decode(public_key, validate=True)
+    try:
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+        Ed25519PublicKey.from_public_bytes(public).verify(signed, payload)
+    except ImportError:
+        from nacl.signing import VerifyKey
+        VerifyKey(public).verify(payload, signed)
+
+
 def wait_health(endpoint: str) -> None:
     for _ in range(60):
         try:
@@ -117,7 +148,11 @@ def main(argv: list[str] | None = None) -> int:
         with request("PUT", bucket_url):
             pass
         publication = json.loads((release / "publication.json").read_text(encoding="utf8"))
-        plan: dict[str, object] = {"provider": "s3", "downloadUrl": endpoint + "/" + bucket + "/" + quote(publication["artifact"])}
+        manifest_bytes = (release / publication["manifest"]).read_bytes()
+        signature, public_key, _private = sign_manifest(manifest_bytes)
+        verify_manifest_signature(manifest_bytes, signature, public_key)
+        download_key = f"crossdesk/{release.name}/{publication['artifact']}"
+        plan: dict[str, object] = {"provider": "s3", "downloadUrl": presign(endpoint, bucket, download_key, "GET", now)}
         for name_key in ("artifact", "manifest", "sourceArchive"):
             object_key = f"crossdesk/{release.name}/{publication[name_key]}"
             plan[name_key] = {"putUrl": presign(endpoint, bucket, object_key, "PUT", now),
@@ -131,9 +166,19 @@ def main(argv: list[str] | None = None) -> int:
             raise RuntimeError(f"RustFS publication was not verified: {report}")
         updated = json.loads((release / "publication.json").read_text(encoding="utf8"))
         receipt = updated.get("uploadReceipt", {})
+        updated["signature"] = {
+            "status": "verified", "algorithm": "Ed25519", "manifest": publication["manifest"],
+            "value": signature, "publicKey": public_key,
+        }
+        updated["missing"] = sorted(set(item for item in updated.get("missing", []) if item not in {"signature", "downloadUrl"}))
+        updated["ready"] = not updated["missing"]
+        (release / "publication.json").write_text(json.dumps(updated, indent=2) + "\n", encoding="utf8")
+        downloaded = request("GET", updated["downloadUrl"]).read()
+        if downloaded != (release / publication["artifact"]).read_bytes():
+            raise RuntimeError("RustFS download URL returned different artifact bytes")
         if receipt.get("provider") != "s3" or receipt.get("status") != "verified":
             raise RuntimeError("publication.json does not contain a verified RustFS receipt")
-        print(json.dumps({"ok": True, "provider": "rustfs", "release": str(release), "uploadStatus": receipt["status"], "ready": updated.get("ready"), "missing": updated.get("missing", [])}, sort_keys=True))
+        print(json.dumps({"ok": True, "provider": "rustfs", "release": str(release), "uploadStatus": receipt["status"], "signature": "verified", "download": "verified", "ready": updated.get("ready"), "missing": updated.get("missing", [])}, sort_keys=True))
         return 0
     finally:
         if started and not args.keep:

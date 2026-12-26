@@ -77,9 +77,12 @@ authorize the upload.
 
 For a local S3-compatible acceptance run, use the disposable RustFS harness.
 It starts the official `rustfs/rustfs` container, creates a temporary bucket,
-generates short-lived SigV4 URLs, runs the same publisher, and checks the
-resulting PUT and HEAD receipt. The candidate remains `ready: false` until a
-real signature and download URL are supplied.
+generates short-lived SigV4 URLs, runs the same publisher, checks PUT, HEAD and
+GET bytes, and creates an ephemeral Ed25519 signature for the local receipt.
+The ephemeral key is reported only in the staged receipt and is not a release
+trust key. This local mode can therefore reach `ready: true` for a complete
+mechanism test. Production still requires a release-owned signing key and a
+public HTTPS download URL.
 
 ```sh
 python apps/mao/verify_rustfs_publication.py build/mao/releases/0.1.0-rc.1

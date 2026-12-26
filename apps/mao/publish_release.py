@@ -157,7 +157,7 @@ def publish(release: Path, plan_path: Path, *, allow_http: bool = False) -> dict
         "versionId": artifact_receipt["versionId"],
         "objects": receipts,
     }
-    missing = [item for item in publication.get("missing", []) if item != "uploadReceipt"]
+    missing = [item for item in publication.get("missing", []) if item not in {"uploadReceipt", "downloadUrl", "signature"}]
     if status != "verified":
         missing.append("uploadReceipt")
     if not publication.get("downloadUrl"):

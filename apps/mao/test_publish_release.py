@@ -30,6 +30,17 @@ class UploadHandler(BaseHTTPRequestHandler):
         self.send_header("ETag", '"test-etag"')
         self.end_headers()
 
+    def do_GET(self):
+        body = self.objects.get(self.path)
+        if body is None:
+            self.send_response(404)
+            self.end_headers()
+            return
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def log_message(self, *_args):
         return
 
@@ -84,6 +95,31 @@ class PublishReleaseTest(unittest.TestCase):
             }), encoding="utf8")
             with self.assertRaises(PublishError):
                 load_plan(path)
+
+    def test_verified_signature_and_download_mark_candidate_ready(self):
+        base = f"http://127.0.0.1:{self.server.server_port}"
+        with tempfile.TemporaryDirectory() as directory:
+            release = Path(directory) / "release"
+            release.mkdir()
+            (release / "host.exe").write_bytes(b"host")
+            (release / "manifest.unsigned.json").write_text("{}", encoding="utf8")
+            (release / "source-and-notices.zip").write_bytes(b"zip")
+            (release / "publication.json").write_text(json.dumps({
+                "provider": "s3", "artifact": "host.exe", "manifest": "manifest.unsigned.json",
+                "sourceArchive": "source-and-notices.zip", "downloadUrl": None,
+                "signature": {"status": "verified", "algorithm": "Ed25519", "manifest": "manifest.unsigned.json", "value": "sig"},
+                "uploadReceipt": {"status": "missing"}, "ready": False,
+                "missing": ["downloadUrl", "signature", "uploadReceipt"],
+            }), encoding="utf8")
+            plan = Path(directory) / "plan.json"
+            plan.write_text(json.dumps({
+                "provider": "s3", "downloadUrl": f"{base}/artifact",
+                **{name: {"putUrl": f"{base}/{name}", "verifyUrl": f"{base}/{name}", "objectKey": f"mao/{name}"}
+                   for name in ("artifact", "manifest", "sourceArchive")},
+            }), encoding="utf8")
+            result = publish(release, plan, allow_http=True)
+            self.assertTrue(result["ready"])
+            self.assertEqual(result["missing"], [])
 
 
 if __name__ == "__main__":
