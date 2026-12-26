@@ -45,6 +45,14 @@ python apps/mao/stage_release.py build/mao/releases --version 0.1.0-rc.1 --seque
 
 The stage checks imports or native dependencies, runs offline preflight and includes corresponding source plus notices. The test executable and credentials are excluded from the release artifact. The version directory contains the executable, source-and-notices.zip, canonical manifest bytes, `publication.json` and an unsigned envelope template. `publication.json` records the S3/COS/HTTPS provider and reports missing `downloadUrl`, signature and upload receipt when no final URL was supplied. Keep signing and publication separate. If the binary receives an OS signature, recompute size and SHA-256 before signing the manifest. Use an Ed25519 signature over the final manifest, then provide MAO with the manifest object, Base64 signature and HTTPS download URL. The optional `--fallback` accepts an explicitly approved prior host digest. A candidate alone cannot authorize activation.
 
+Verify a staged candidate independently before handing it to the signing and publication systems.
+
+```sh
+python apps/mao/release_verify.py build/mao/releases/0.1.0-rc.1
+```
+
+The verifier checks exact manifest fields, artifact size and digest, source archive receipt and license, envelope consistency, publication gaps and the host's offline `--self-test`. It never signs, uploads or marks an unsigned candidate ready.
+
 ## Parent contract
 
 Only use this build as a child of a trusted, user-authorized parent. It trusts the inherited pipes. It cannot authenticate an arbitrary parent, obtain OS privileges, switch the authorized target or manage enrollment. The parent must keep a visible sharing indicator and a local revoke action. No credentials are required by the child.
