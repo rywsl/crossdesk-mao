@@ -9,7 +9,6 @@
 #include <atomic>
 #ifndef _WIN32
 #include <cstdlib>
-#include <minirtc.h>
 #endif
 #ifdef _WIN32
 #include <fcntl.h>
@@ -271,10 +270,6 @@ int main(int argc, char** argv) {
   // The MAO host uses stdout as a JSON-lines protocol. Keep CrossDesk and
   // MiniRTC diagnostics on stderr so a parent never parses a log record.
   setenv("CROSSDESK_MAO_PROTOCOL", "1", 1);
-  // Disable MiniRTC logging before any capture backend can initialize it.
-  // The MAO protocol reserves stdout for JSON lines and has no diagnostic
-  // console of its own.
-  (void)MiniRtcConfigureLogging(MiniRtcLogOff, nullptr, nullptr);
 #endif
 #ifdef _WIN32
   // Offline compatibility check. This path cannot bind a session or open a window.
