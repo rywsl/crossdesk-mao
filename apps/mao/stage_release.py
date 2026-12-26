@@ -28,7 +28,9 @@ SOURCES = [
     "LICENSE", "apps/mao/README.md", "apps/mao/host.cpp", "apps/mao/consent.h",
     "apps/mao/session.h", "apps/mao/window.h", "apps/mao/posix_desktop.cpp",
     "apps/mao/posix_desktop.h", "apps/mao/window_fixture.cpp", "apps/mao/verify.py",
-    "apps/mao/stage_release.py", "libs/wire/src/remote_action.cpp",
+    "apps/mao/stage_release.py", "apps/mao/release_verify.py",
+    "apps/mao/windows_process.py", "apps/mao/check_test_processes.py",
+    "libs/wire/src/remote_action.cpp",
     *["libs/wire/include/" + name + ".h" for name in [
         "display_resolution", "display_resolution_preferences", "remote_action",
         "remote_cursor_shape", "video_frame_rates",
@@ -228,11 +230,25 @@ def main():
                     archive.write(item, item.relative_to(source))
         missing = ([] if download_url else ["downloadUrl"]) + ["signature", "uploadReceipt"]
         publication = {
+            "publicationVersion": 1,
             "provider": args.publication_provider,
             "artifact": target.relative_to(stage).as_posix(),
             "manifest": "manifest.unsigned.json",
             "sourceArchive": "source-and-notices.zip",
             "downloadUrl": download_url,
+            "signature": {
+                "status": "missing",
+                "algorithm": "Ed25519",
+                "manifest": "manifest.unsigned.json",
+                "value": None,
+            },
+            "uploadReceipt": {
+                "status": "missing",
+                "provider": args.publication_provider,
+                "objectKey": None,
+                "etag": None,
+                "versionId": None,
+            },
             "ready": not missing,
             "missing": missing,
             "note": "The manifest still requires an Ed25519 signature over manifest.unsigned.json before activation.",

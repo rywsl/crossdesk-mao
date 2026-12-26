@@ -26,6 +26,39 @@ def digest(path: Path) -> str:
     return "sha256:" + value.hexdigest()
 
 
+def verify_publication_state(publication: dict, provider: str) -> list[str]:
+    """Validate the explicit signing and publication state machine.
+
+    Older staged candidates only have the legacy ``missing`` list. They remain
+    readable for rollback inspection, while every newly staged candidate must
+    carry the structured state emitted by ``stage_release.py``.
+    """
+
+    missing = publication.get("missing")
+    if not isinstance(missing, list) or publication.get("ready") is not False:
+        fail("unsigned staged release must remain not ready")
+    if "signature" not in missing or "uploadReceipt" not in missing:
+        fail("publication metadata does not report signing and upload gaps")
+    signature = publication.get("signature")
+    receipt = publication.get("uploadReceipt")
+    if signature is None and receipt is None:
+        return missing
+    if not isinstance(signature, dict) or not isinstance(receipt, dict):
+        fail("publication state must contain signature and uploadReceipt objects")
+    if signature != {
+        "status": "missing",
+        "algorithm": "Ed25519",
+        "manifest": "manifest.unsigned.json",
+        "value": None,
+    }:
+        fail("unsigned signature state is invalid")
+    if receipt.get("status") != "missing" or receipt.get("provider") != provider:
+        fail("unsigned upload receipt state is invalid")
+    if any(receipt.get(key) is not None for key in ("objectKey", "etag", "versionId")):
+        fail("unsigned upload receipt must not contain remote identifiers")
+    return missing
+
+
 def verify(root: Path) -> dict:
     manifest_path = root / "manifest.unsigned.json"
     publication_path = root / "publication.json"
@@ -65,13 +98,12 @@ def verify(root: Path) -> dict:
     envelope = json.loads(envelope_path.read_text(encoding="utf8"))
     if envelope.get("manifest") != manifest:
         fail("envelope manifest differs from canonical manifest")
+    provider = publication.get("provider")
+    if provider not in {"s3", "cos", "https"}:
+        fail("publication provider is invalid")
     if publication.get("manifest") != "manifest.unsigned.json" or publication.get("sourceArchive") != "source-and-notices.zip":
         fail("publication metadata points to unexpected files")
-    missing = publication.get("missing")
-    if not isinstance(missing, list) or publication.get("ready") is not False:
-        fail("unsigned staged release must remain not ready")
-    if "signature" not in missing or "uploadReceipt" not in missing:
-        fail("publication metadata does not report signing and upload gaps")
+    missing = verify_publication_state(publication, provider)
     result = subprocess.run([str(binary), "--self-test"], capture_output=True, text=True, timeout=10,
                             **WINDOWLESS_SUBPROCESS_KWARGS)
     if result.returncode != 0:
