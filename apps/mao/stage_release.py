@@ -29,7 +29,8 @@ SOURCES = [
     "apps/mao/session.h", "apps/mao/window.h", "apps/mao/posix_desktop.cpp",
     "apps/mao/posix_desktop.h", "apps/mao/window_fixture.cpp", "apps/mao/verify.py",
     "apps/mao/stage_release.py", "apps/mao/release_verify.py",
-    "apps/mao/windows_process.py", "apps/mao/check_test_processes.py",
+    "apps/mao/publish_release.py", "apps/mao/windows_process.py",
+    "apps/mao/check_test_processes.py",
     "libs/wire/src/remote_action.cpp",
     *["libs/wire/include/" + name + ".h" for name in [
         "display_resolution", "display_resolution_preferences", "remote_action",

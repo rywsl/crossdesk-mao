@@ -58,6 +58,23 @@ All MAO verification and staging subprocesses use the shared Windows
 test harness and fails when a future `subprocess.run` or `Popen` call omits that
 policy, preventing transient simulation-console windows during tests.
 
+### Credential-free publication
+
+`publish_release.py` accepts a short-lived JSON plan containing pre-signed PUT
+URLs and optional HEAD URLs for the artifact, manifest and source archive. It
+uses no S3 or COS credentials. A HEAD URL is required to mark the upload
+receipt as `verified`; without it the receipt remains `present`. The tool never
+marks an unsigned candidate ready.
+
+```sh
+python apps/mao/publish_release.py build/mao/releases/0.1.0-rc.1 --plan presigned-plan.json
+```
+
+The plan must contain `provider`, `objectKey`, `putUrl` and, for full receipt
+verification, `verifyUrl` for each of `artifact`, `manifest` and
+`sourceArchive`. Keep the plan private because pre-signed URL query strings
+authorize the upload.
+
 ## Parent contract
 
 Only use this build as a child of a trusted, user-authorized parent. It trusts the inherited pipes. It cannot authenticate an arbitrary parent, obtain OS privileges, switch the authorized target or manage enrollment. The parent must keep a visible sharing indicator and a local revoke action. No credentials are required by the child.
