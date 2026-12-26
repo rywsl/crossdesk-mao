@@ -24,6 +24,8 @@
 
 using namespace crossdesk::mao;
 
+static bool Read(Json& message);
+
 namespace crossdesk::mao {
 
 static MaoApplicationProvider& InstalledApplicationProvider() {
@@ -89,72 +91,20 @@ std::string ApplicationRevision(const Json& object, const char* key) {
 class ApplicationBroker {
  public:
   using CallHandler = MaoApplicationProvider;
+  using ParentRequest = std::function<Json(const Json&)>;
 
-  explicit ApplicationBroker(const Json& manifest, CallHandler handler = {})
-      : handler_(handler ? std::move(handler) : InstalledApplicationProvider()) {
+  explicit ApplicationBroker(const Json& manifest, CallHandler handler = {}, ParentRequest parent = {})
+      : handler_(handler ? std::move(handler) : InstalledApplicationProvider()),
+        parent_(std::move(parent)) {
     Require(manifest.is_object() && manifest.dump().size() <= kMaxApplicationCatalogBytes,
             "invalid_application_catalog");
     Require(manifest.size() <= kMaxApplicationCount, "application_catalog_limit");
-    for (const auto& [application_id, value] : manifest.items()) {
-      Require(SafeApplicationId(application_id) && value.is_object(), "invalid_application_catalog");
-      Application application;
-      application.revision = ApplicationRevision(value, "revision");
-      application.generation = ApplicationRevision(value, "generation");
-      const auto& tools = value.contains("tools") ? value.at("tools") : Json::array();
-      Require(tools.is_array() && tools.size() <= kMaxApplicationToolCount, "invalid_application_catalog");
-      for (const auto& tool_value : tools) {
-        Require(tool_value.is_object(), "invalid_application_tool");
-        Tool tool;
-        tool.name = ApplicationString(tool_value, "name");
-        const auto description = tool_value.contains("description") ? tool_value.at("description") : Json("");
-        Require(description.is_string() && description.get<std::string>().size() <= 500,
-                "invalid_application_tool");
-        tool.description = description.get<std::string>();
-        tool.input_schema = tool_value.contains("inputSchema") ? tool_value.at("inputSchema") : Json::object();
-        Require(tool.input_schema.is_object() && tool.input_schema.dump().size() <= 64 * 1024,
-                "invalid_application_tool");
-        if (tool_value.contains("effect")) {
-          Require(tool_value.at("effect").is_string() &&
-                      (tool_value.at("effect") == "read" || tool_value.at("effect") == "write"),
-                  "invalid_application_tool");
-          tool.effect = tool_value.at("effect").get<std::string>();
-        }
-        Require(application.tools.emplace(tool.name, std::move(tool)).second,
-                "duplicate_application_tool");
-      }
-      application.resources = value.contains("resources") ? value.at("resources") : Json();
-      application.prompts = value.contains("prompts") ? value.at("prompts") : Json();
-      Require((application.resources.is_null() || application.resources.is_array()) &&
-                  (application.prompts.is_null() || application.prompts.is_array()),
-              "invalid_application_catalog");
-      if (!application.resources.is_null()) Require(application.resources.size() <= kMaxApplicationToolCount,
-                                                    "application_catalog_limit");
-      if (!application.prompts.is_null()) Require(application.prompts.size() <= kMaxApplicationToolCount,
-                                                  "application_catalog_limit");
-      if (!application.resources.is_null()) {
-        for (const auto& resource : application.resources) {
-          Require(resource.is_object() && resource.contains("uri") && resource.at("uri").is_string(),
-                  "invalid_application_resource");
-          const auto uri = resource.at("uri").get<std::string>();
-          Require(!uri.empty() && uri.size() <= 512 && uri.find('\r') == std::string::npos &&
-                      uri.find('\n') == std::string::npos,
-                  "invalid_application_resource");
-        }
-      }
-      if (!application.prompts.is_null()) {
-        for (const auto& prompt : application.prompts) {
-          Require(prompt.is_object() && prompt.contains("name") && prompt.at("name").is_string() &&
-                      SafeApplicationId(prompt.at("name").get<std::string>()),
-                  "invalid_application_prompt");
-        }
-      }
-      Require(applications_.emplace(application_id, std::move(application)).second,
-              "duplicate_application");
-    }
+    for (const auto& [application_id, value] : manifest.items()) AddApplication(application_id, value);
   }
 
-  Json Catalog(const Json& request) const {
+  Json Catalog(const Json& request) {
     const auto application_id = ApplicationString(request, "applicationId");
+    EnsureApplication(application_id);
     const auto& application = Find(application_id);
     Json tools = Json::array();
     for (const auto& [_, tool] : application.tools) {
@@ -171,19 +121,21 @@ class ApplicationBroker {
     return result;
   }
 
-  Json Call(const Json& request) const {
+  Json Call(const Json& request) {
     const auto application_id = ApplicationString(request, "applicationId");
     const auto tool_name = ApplicationString(request, "tool");
     const auto revision = ApplicationRevision(request, "applicationRevision");
     const auto generation = ApplicationRevision(request, "applicationGeneration");
     Require(request.contains("input") && request.at("input").is_object(), "invalid_application_input");
     Require(request.at("input").dump().size() <= kMaxApplicationInputBytes, "application_input_limit");
+    EnsureApplication(application_id);
     const auto& application = Find(application_id);
     Require(revision == application.revision, "stale_application_revision");
     Require(generation == application.generation, "stale_application_generation");
     const auto tool = application.tools.find(tool_name);
     Require(tool != application.tools.end(), "application_tool_not_registered");
     if (handler_) return Json{{"result", handler_(application_id, tool_name, request.at("input"))}};
+    if (parent_) return parent_(request);
     throw std::runtime_error("application_provider_unavailable");
   }
 
@@ -202,6 +154,71 @@ class ApplicationBroker {
     Json prompts;
   };
 
+  void AddApplication(const std::string& application_id, const Json& value) {
+    Require(SafeApplicationId(application_id) && value.is_object(), "invalid_application_catalog");
+    Application application;
+    application.revision = ApplicationRevision(value, "revision");
+    application.generation = ApplicationRevision(value, "generation");
+    const auto& tools = value.contains("tools") ? value.at("tools") : Json::array();
+    Require(tools.is_array() && tools.size() <= kMaxApplicationToolCount, "invalid_application_catalog");
+    for (const auto& tool_value : tools) {
+      Require(tool_value.is_object(), "invalid_application_tool");
+      Tool tool;
+      tool.name = ApplicationString(tool_value, "name");
+      const auto description = tool_value.contains("description") ? tool_value.at("description") : Json("");
+      Require(description.is_string() && description.get<std::string>().size() <= 500,
+              "invalid_application_tool");
+      tool.description = description.get<std::string>();
+      tool.input_schema = tool_value.contains("inputSchema") ? tool_value.at("inputSchema") : Json::object();
+      Require(tool.input_schema.is_object() && tool.input_schema.dump().size() <= 64 * 1024,
+              "invalid_application_tool");
+      if (tool_value.contains("effect")) {
+        Require(tool_value.at("effect").is_string() &&
+                    (tool_value.at("effect") == "read" || tool_value.at("effect") == "write"),
+                "invalid_application_tool");
+        tool.effect = tool_value.at("effect").get<std::string>();
+      }
+      Require(application.tools.emplace(tool.name, std::move(tool)).second,
+              "duplicate_application_tool");
+    }
+    application.resources = value.contains("resources") ? value.at("resources") : Json();
+    application.prompts = value.contains("prompts") ? value.at("prompts") : Json();
+    Require((application.resources.is_null() || application.resources.is_array()) &&
+                (application.prompts.is_null() || application.prompts.is_array()),
+            "invalid_application_catalog");
+    if (!application.resources.is_null()) Require(application.resources.size() <= kMaxApplicationToolCount,
+                                                  "application_catalog_limit");
+    if (!application.prompts.is_null()) Require(application.prompts.size() <= kMaxApplicationToolCount,
+                                                "application_catalog_limit");
+    if (!application.resources.is_null()) {
+      for (const auto& resource : application.resources) {
+        Require(resource.is_object() && resource.contains("uri") && resource.at("uri").is_string(),
+                "invalid_application_resource");
+        const auto uri = resource.at("uri").get<std::string>();
+        Require(!uri.empty() && uri.size() <= 512 && uri.find('\r') == std::string::npos &&
+                    uri.find('\n') == std::string::npos,
+                "invalid_application_resource");
+      }
+    }
+    if (!application.prompts.is_null()) {
+      for (const auto& prompt : application.prompts) {
+        Require(prompt.is_object() && prompt.contains("name") && prompt.at("name").is_string() &&
+                    SafeApplicationId(prompt.at("name").get<std::string>()),
+                "invalid_application_prompt");
+      }
+    }
+    Require(applications_.emplace(application_id, std::move(application)).second,
+            "duplicate_application");
+  }
+
+  void EnsureApplication(const std::string& application_id) {
+    if (applications_.find(application_id) != applications_.end()) return;
+    if (!parent_) throw std::runtime_error("application_not_registered");
+    const auto response = parent_(Json{{"op", "application.catalog"}, {"applicationId", application_id}});
+    Require(response.is_object() && response.contains("result"), "application_provider_protocol_error");
+    AddApplication(application_id, response.at("result"));
+  }
+
   const Application& Find(const std::string& application_id) const {
     const auto application = applications_.find(application_id);
     if (application == applications_.end()) throw std::runtime_error("application_not_registered");
@@ -210,7 +227,31 @@ class ApplicationBroker {
 
   std::map<std::string, Application> applications_;
   CallHandler handler_;
+  ParentRequest parent_;
 };
+
+Json RequestParentApplicationProvider(const Json& request) {
+  static std::uint64_t sequence = 0;
+  const auto request_id = "application-provider-" + std::to_string(++sequence);
+  Json envelope = request;
+  envelope["type"] = "application_provider.request";
+  envelope["requestId"] = request_id;
+  std::cout << envelope.dump() << std::endl;
+  Json response;
+  Require(Read(response) && response.is_object() &&
+              response.value("type", "") == "application_provider.response" &&
+              response.value("requestId", "") == request_id,
+          "application_provider_protocol_error");
+  if (!response.value("ok", false)) {
+    const auto error = response.value("error", "application_provider_unavailable");
+    throw std::runtime_error(error);
+  }
+  if (response.contains("result")) return Json{{"result", response.at("result")}};
+  // Older parent adapters returned the catalog fields at the response root.
+  // Accept that shape only for catalog discovery. Calls always require result.
+  if (request.value("op", "") == "application.catalog") return Json{{"result", response}};
+  return Json{{"result", Json()}};
+}
 
 }  // namespace
 
@@ -238,7 +279,8 @@ static int Run() {
   Json config;
   Require(Read(config) && config.value("op", "") == "bind", "binding_required");
   Session session(config);
-  ApplicationBroker applications(config.value("applications", Json::object()));
+  ApplicationBroker applications(config.value("applications", Json::object()), {},
+                                 RequestParentApplicationProvider);
 #if defined(MAO_TEST_WINDOW)
   auto test = config.at("window");
   wchar_t name[128]{};
@@ -383,7 +425,8 @@ static int Run() {
   Require(Read(config) && config.value("op", "") == "bind", "binding_required");
   Require(!config.contains("window"), "window_selection_unsupported");
   Session session(config);
-  ApplicationBroker applications(config.value("applications", Json::object()));
+  ApplicationBroker applications(config.value("applications", Json::object()), {},
+                                 RequestParentApplicationProvider);
   PosixDesktop desktop(config.value("display", 0));
   std::mutex lock;
   std::atomic<bool> done{false};

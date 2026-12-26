@@ -42,22 +42,38 @@ clipboard = ui.GetClipboardSequenceNumber()
 host = subprocess.Popen([host_path], stdin=subprocess.PIPE, stdout=subprocess.PIPE, **hidden,
                         text=True, encoding="utf-8")
 epoch = 1
+provider_catalog = {"applicationId": "editor", "revision": "r1", "generation": "g1", "tools": [
+    {"name": "editor.inspect", "description": "Inspect the editor", "inputSchema": {}, "effect": "read"},
+]}
 
 def call(op, ok=True, **options):
     global epoch
     message = {**target, "op":op, "epoch":epoch, **options}
     host.stdin.write(json.dumps(message) + "\n")
     host.stdin.flush()
-    reply = json.loads(host.stdout.readline())
+    while True:
+        reply = json.loads(host.stdout.readline())
+        if reply.get("type") != "application_provider.request":
+            break
+        assert reply.get("requestId") and reply.get("op") in {"application.catalog", "application.call"}
+        response = {"type": "application_provider.response", "requestId": reply["requestId"], "ok": True}
+        if reply["op"] == "application.catalog" and reply.get("applicationId") == "editor":
+            response["result"] = provider_catalog
+        elif reply["op"] == "application.call" and reply.get("applicationId") == "editor" \
+                and reply.get("tool") == "editor.inspect" and reply.get("applicationRevision") == "r1" \
+                and reply.get("applicationGeneration") == "g1":
+            response["result"] = {"structuredContent": {"ok": True}}
+        else:
+            response = {"type": "application_provider.response", "requestId": reply["requestId"],
+                        "ok": False, "error": "application_not_registered"}
+        host.stdin.write(json.dumps(response) + "\n")
+        host.stdin.flush()
     assert reply["ok"] == ok, (op, reply.get("error"))
     epoch = reply.get("epoch", epoch)
     return reply
 
 try:
-    assert call("bind", protocol="mao.crossdesk.local/1", window=window, agent=True, human=True,
-                applications={"editor": {"revision": "r1", "generation": "g1", "tools": [
-                    {"name": "editor.inspect", "description": "Inspect the editor", "inputSchema": {}, "effect": "read"},
-                ]}})["mode"] == "watch"
+    assert call("bind", protocol="mao.crossdesk.local/1", window=window, agent=True, human=True)["mode"] == "watch"
     catalog = call("application.catalog", applicationId="editor")
     assert catalog["applicationId"] == "editor" and catalog["revision"] == "r1"
     assert catalog["generation"] == "g1" and catalog["tools"][0]["name"] == "editor.inspect"
@@ -66,8 +82,8 @@ try:
                 applicationRevision="r1", applicationGeneration="g1")["error"] == "application_tool_not_registered"
     assert call("application.call", False, applicationId="editor", tool="editor.inspect", input={},
                 applicationRevision="stale", applicationGeneration="g1")["error"] == "stale_application_revision"
-    assert call("application.call", False, applicationId="editor", tool="editor.inspect", input={},
-                applicationRevision="r1", applicationGeneration="g1")["error"] == "application_provider_unavailable"
+    assert call("application.call", applicationId="editor", tool="editor.inspect", input={},
+                applicationRevision="r1", applicationGeneration="g1")["result"] == {"structuredContent": {"ok": True}}
     competing = subprocess.run([host_path], input=json.dumps({
         "op":"bind","protocol":"mao.crossdesk.local/1","window":window,"session":secrets.token_hex(24),
         "target":"different-machine","agent":True,"human":True})+"\n", text=True, capture_output=True, timeout=3, **hidden)
