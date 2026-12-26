@@ -98,6 +98,18 @@ Only use this build as a child of a trusted, user-authorized parent. It trusts t
 
 Exchange one JSON object per line. Bind once with protocol `mao.crossdesk.local/1`, an opaque session identifier, a target reference, and allowed writer roles. The release build rejects a handle supplied by the caller. Select a window locally with Ctrl+Shift+F10 and confirm its title. A notification icon and Ctrl+Shift+F12 emergency stop are required. Only the separate MAO_TEST_WINDOW test binary accepts the fixture identity containing its handle, PID and decimal process creation time. Never package the test binary for distribution. Each subsequent request carries session, target and epoch. The default mode is watch. Capture returns client pixels in top-down BGRX32 and a frame number. The parent must check that the target is compatible with PrintWindow. Blank or stale pixels cannot attest to application state.
 
+The bind object may include an optional `applications` object for the host-side
+application MCP broker. Each key is a registered application identifier and
+each value contains `revision`, `generation` and a bounded `tools` array. A
+tool contains `name`, `inputSchema`, and optional `description` and `effect`.
+`application.catalog` returns only this registered catalog. The host rejects
+unknown applications and tools, stale revisions or generations, oversized
+inputs, and calls while a desktop writer is active. A trusted embedding can
+install the C++ application-provider callback for registered tools. The
+standalone release host has no external URL, TCP, shell, or subprocess
+fallback. Without an installed provider, catalog discovery succeeds and calls
+fail closed with `application_provider_unavailable`.
+
 Grant one writer against a fresh frame. The grant changes epoch and requires a fresh capture before input. Number heartbeat and input commands consecutively from one. Input contains a CrossDesk RemoteAction packet with normalized coordinates, a virtual key or committed text. A delivery acknowledgement does not certify an application effect. Pause drops the writer and releases held input before returning. Expiration after five seconds also releases input. Revoke ends the process. The parent must not retry an uncertain input and must not auto-resume after a disconnect.
 
 The host checks the original process, UI thread and a per-host window property on each operation. Losing the property invalidates the target even when Windows reuses its handle in the same thread. A per-session Windows kernel object reserves the actual window for one host. A second host targeting it receives `window_in_use`, even under another Machine alias. Share the first host connection for additional viewers. After it exits, a new binding starts in watch mode. A malicious application in the same user context is outside this guarantee.

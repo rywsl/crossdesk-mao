@@ -2,8 +2,10 @@
 #include "window.h"
 #include "consent.h"
 #include <future>
+#include <functional>
 #include <memory>
 #include <iostream>
+#include <map>
 #include <mutex>
 #include <thread>
 #include <atomic>
@@ -20,6 +22,163 @@
 #endif
 
 using namespace crossdesk::mao;
+
+namespace {
+
+constexpr std::size_t kMaxApplicationCount = 64;
+constexpr std::size_t kMaxApplicationToolCount = 128;
+constexpr std::size_t kMaxApplicationCatalogBytes = 1024 * 1024;
+constexpr std::size_t kMaxApplicationInputBytes = 256 * 1024;
+
+bool SafeApplicationId(const std::string& value) {
+  if (value.empty() || value.size() > 128) return false;
+  for (const unsigned char c : value) {
+    if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+          (c >= '0' && c <= '9') || c == '_' || c == '.' || c == ':' || c == '-')) {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool SafeApplicationRevision(const std::string& value) {
+  return !value.empty() && value.size() <= 256 && value.find('\r') == std::string::npos &&
+         value.find('\n') == std::string::npos;
+}
+
+std::string ApplicationString(const Json& object, const char* key) {
+  Require(object.is_object() && object.contains(key) && object.at(key).is_string(),
+          "invalid_application_request");
+  const auto value = object.at(key).get<std::string>();
+  Require(SafeApplicationId(value), "invalid_application_request");
+  return value;
+}
+
+std::string ApplicationRevision(const Json& object, const char* key) {
+  Require(object.is_object() && object.contains(key) && object.at(key).is_string(),
+          "invalid_application_request");
+  const auto value = object.at(key).get<std::string>();
+  Require(SafeApplicationRevision(value), "invalid_application_request");
+  return value;
+}
+
+/**
+ * Host-side application MCP boundary. The transport never executes a URL,
+ * shell command or arbitrary socket request. A trusted embedder can inject a
+ * call handler for registered applications. The release host has no handler
+ * by default, so a manifest can advertise a bounded catalog while calls fail
+ * closed until the application provider is explicitly installed.
+ */
+class ApplicationBroker {
+ public:
+  using CallHandler = std::function<Json(const std::string&, const std::string&, const Json&)>;
+
+  explicit ApplicationBroker(const Json& manifest, CallHandler handler = {})
+      : handler_(std::move(handler)) {
+    Require(manifest.is_object() && manifest.dump().size() <= kMaxApplicationCatalogBytes,
+            "invalid_application_catalog");
+    Require(manifest.size() <= kMaxApplicationCount, "application_catalog_limit");
+    for (const auto& [application_id, value] : manifest.items()) {
+      Require(SafeApplicationId(application_id) && value.is_object(), "invalid_application_catalog");
+      Application application;
+      application.revision = ApplicationRevision(value, "revision");
+      application.generation = ApplicationRevision(value, "generation");
+      const auto& tools = value.contains("tools") ? value.at("tools") : Json::array();
+      Require(tools.is_array() && tools.size() <= kMaxApplicationToolCount, "invalid_application_catalog");
+      for (const auto& tool_value : tools) {
+        Require(tool_value.is_object(), "invalid_application_tool");
+        Tool tool;
+        tool.name = ApplicationString(tool_value, "name");
+        const auto description = tool_value.contains("description") ? tool_value.at("description") : Json("");
+        Require(description.is_string() && description.get<std::string>().size() <= 500,
+                "invalid_application_tool");
+        tool.description = description.get<std::string>();
+        tool.input_schema = tool_value.contains("inputSchema") ? tool_value.at("inputSchema") : Json::object();
+        Require(tool.input_schema.is_object() && tool.input_schema.dump().size() <= 64 * 1024,
+                "invalid_application_tool");
+        if (tool_value.contains("effect")) {
+          Require(tool_value.at("effect").is_string() &&
+                      (tool_value.at("effect") == "read" || tool_value.at("effect") == "write"),
+                  "invalid_application_tool");
+          tool.effect = tool_value.at("effect").get<std::string>();
+        }
+        Require(application.tools.emplace(tool.name, std::move(tool)).second,
+                "duplicate_application_tool");
+      }
+      application.resources = value.contains("resources") ? value.at("resources") : Json();
+      application.prompts = value.contains("prompts") ? value.at("prompts") : Json();
+      Require((application.resources.is_null() || application.resources.is_array()) &&
+                  (application.prompts.is_null() || application.prompts.is_array()),
+              "invalid_application_catalog");
+      if (!application.resources.is_null()) Require(application.resources.size() <= kMaxApplicationToolCount,
+                                                    "application_catalog_limit");
+      if (!application.prompts.is_null()) Require(application.prompts.size() <= kMaxApplicationToolCount,
+                                                  "application_catalog_limit");
+      Require(applications_.emplace(application_id, std::move(application)).second,
+              "duplicate_application");
+    }
+  }
+
+  Json Catalog(const Json& request) const {
+    const auto application_id = ApplicationString(request, "applicationId");
+    const auto& application = Find(application_id);
+    Json tools = Json::array();
+    for (const auto& [_, tool] : application.tools) {
+      Json descriptor = {{"name", tool.name}, {"description", tool.description},
+                         {"inputSchema", tool.input_schema}};
+      if (!tool.effect.empty()) descriptor["effect"] = tool.effect;
+      tools.push_back(std::move(descriptor));
+    }
+    Json result = {{"applicationId", application_id}, {"generation", application.generation},
+                   {"revision", application.revision}, {"tools", std::move(tools)}};
+    if (!application.resources.is_null()) result["resources"] = application.resources;
+    if (!application.prompts.is_null()) result["prompts"] = application.prompts;
+    Require(result.dump().size() <= kMaxApplicationCatalogBytes, "application_catalog_limit");
+    return result;
+  }
+
+  Json Call(const Json& request) const {
+    const auto application_id = ApplicationString(request, "applicationId");
+    const auto tool_name = ApplicationString(request, "tool");
+    const auto revision = ApplicationRevision(request, "applicationRevision");
+    const auto generation = ApplicationRevision(request, "applicationGeneration");
+    Require(request.contains("input") && request.at("input").is_object(), "invalid_application_input");
+    Require(request.at("input").dump().size() <= kMaxApplicationInputBytes, "application_input_limit");
+    const auto& application = Find(application_id);
+    Require(revision == application.revision, "stale_application_revision");
+    Require(generation == application.generation, "stale_application_generation");
+    const auto tool = application.tools.find(tool_name);
+    Require(tool != application.tools.end(), "application_tool_not_registered");
+    if (handler_) return Json{{"result", handler_(application_id, tool_name, request.at("input"))}};
+    throw std::runtime_error("application_provider_unavailable");
+  }
+
+ private:
+  struct Tool {
+    std::string name;
+    std::string description;
+    Json input_schema = Json::object();
+    std::string effect;
+  };
+  struct Application {
+    std::string revision;
+    std::string generation;
+    std::map<std::string, Tool> tools;
+    Json resources;
+    Json prompts;
+  };
+
+  const Application& Find(const std::string& application_id) const {
+    const auto application = applications_.find(application_id);
+    if (application == applications_.end()) throw std::runtime_error("application_not_registered");
+    return application->second;
+  }
+
+  std::map<std::string, Application> applications_;
+  CallHandler handler_;
+};
+
+}  // namespace
 
 static bool Read(Json& message) {
   std::string line;
@@ -45,6 +204,7 @@ static int Run() {
   Json config;
   Require(Read(config) && config.value("op", "") == "bind", "binding_required");
   Session session(config);
+  ApplicationBroker applications(config.value("applications", Json::object()));
 #if defined(MAO_TEST_WINDOW)
   auto test = config.at("window");
   wchar_t name[128]{};
@@ -142,6 +302,12 @@ static int Run() {
                 throw std::runtime_error("effect_unknown");
               }
               reply["status"] = "dispatched";
+            } else if (op == "application.catalog") {
+              Require(!session.active(), "application_control_busy");
+              reply.update(applications.Catalog(msg));
+            } else if (op == "application.call") {
+              Require(!session.active(), "application_control_busy");
+              reply.update(applications.Call(msg));
             } else throw std::runtime_error("unsupported_operation");
           }
           reply["ok"] = true;
@@ -183,6 +349,7 @@ static int Run() {
   Require(Read(config) && config.value("op", "") == "bind", "binding_required");
   Require(!config.contains("window"), "window_selection_unsupported");
   Session session(config);
+  ApplicationBroker applications(config.value("applications", Json::object()));
   PosixDesktop desktop(config.value("display", 0));
   std::mutex lock;
   std::atomic<bool> done{false};
@@ -238,6 +405,12 @@ static int Run() {
                 throw std::runtime_error("effect_unknown");
               }
               reply["status"] = "dispatched";
+            } else if (op == "application.catalog") {
+              Require(!session.active(), "application_control_busy");
+              reply.update(applications.Catalog(msg));
+            } else if (op == "application.call") {
+              Require(!session.active(), "application_control_busy");
+              reply.update(applications.Call(msg));
             } else if (op == "enable_checkbox") {
               throw std::runtime_error("UNSUPPORTED_OPERATION");
             } else {
