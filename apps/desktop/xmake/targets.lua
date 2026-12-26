@@ -138,8 +138,10 @@ function setup_targets()
                 "PowrProf", {public = true})
         elseif is_os("macosx") then
             add_files("apps/desktop/src/platform/macos/system_info.cpp",
-                "apps/desktop/src/platform/macos/screen_lock.cpp",
-                "apps/desktop/src/platform/macos/desktop_automation.mm")
+                "apps/desktop/src/platform/macos/screen_lock.cpp")
+            if not has_config("CROSSDESK_BUILD_MAO") then
+                add_files("apps/desktop/src/platform/macos/desktop_automation.mm")
+            end
             add_files("apps/desktop/src/platform/macos/drop_directory.mm", {mxxflags = "-fobjc-arc"})
             add_frameworks("AppKit", "ApplicationServices", "Security", "CoreFoundation", {public = true})
         elseif is_os("linux") then
@@ -761,6 +763,7 @@ function setup_targets()
         add_includedirs("apps/desktop/src", "apps/desktop/src/tools", {public = true})
         add_includedirs("libs/controller/include", {public = true})
 
+    if not has_config("CROSSDESK_BUILD_MAO") then
     target("gui")
         set_kind("object")
         add_rules("crossdesk.about_resources")
@@ -1012,4 +1015,5 @@ function setup_targets()
         elseif is_os("windows") then
             after_build(copy_windows_driver_packages)
         end
+    end
 end

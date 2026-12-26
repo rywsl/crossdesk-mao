@@ -37,9 +37,8 @@ option_end()
 -- The GUI can stay disabled for MAO, but macOS/Linux hosts reuse the native
 -- capture and input object targets. Keep those platform objects available
 -- without forcing the CrossDesk desktop binary itself to be built.
-local build_desktop = desktop_platform and
-    (not is_config("CROSSDESK_BUILD_DESKTOP", false) or
-     (has_config("CROSSDESK_BUILD_MAO") and not is_plat("windows")))
+local build_desktop = desktop_platform and not is_config("CROSSDESK_BUILD_DESKTOP", false)
+local build_mao_native = has_config("CROSSDESK_BUILD_MAO") and desktop_platform and not build_desktop
 local build_cli = has_config("CROSSDESK_BUILD_CLI")
 if build_cli and not desktop_platform then
     raise("CrossDesk CLI supports Windows, macOS and Linux")
@@ -50,7 +49,7 @@ if desktop_platform then
     setup_options_and_dependencies(build_desktop)
 end
 
-if build_desktop then
+if build_desktop or build_mao_native then
     includes(path.join(source_dir, "apps/desktop/xmake/platform.lua"))
     includes(path.join(source_dir, "apps/desktop/xmake/rules/slint.lua"))
     includes(path.join(source_dir, "apps/desktop/xmake/rules/about_resources.lua"))
@@ -60,7 +59,11 @@ if build_desktop then
     setup_platform_settings()
 end
 
-if build_desktop or build_cli then
+if build_mao_native then
+    add_requires("spdlog 1.14.1", "openssl3 3.3.2", "libyuv 2025.8.14", "concurrentqueue 1.0.4", {system = false})
+end
+
+if build_desktop or build_cli or build_mao_native then
     local desktop_src = path.join(source_dir, "apps/desktop/src")
     target("path_manager")
         set_kind("object")
@@ -145,6 +148,8 @@ end
 if build_desktop then
     includes(path.join(source_dir, "deps/submodules"),
         path.join(source_dir, "deps/thirdparty"))
+    setup_targets()
+elseif build_mao_native then
     setup_targets()
 end
 
