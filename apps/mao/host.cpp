@@ -168,7 +168,7 @@ static bool PrivatePipe(int descriptor) {
 
 static const char* HostPlatformName() {
 #if defined(__APPLE__)
-  return "macos";
+  return "darwin";
 #else
   return "linux";
 #endif
