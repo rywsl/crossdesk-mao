@@ -54,7 +54,20 @@ def call(op, ok=True, **options):
     return reply
 
 try:
-    assert call("bind", protocol="mao.crossdesk.local/1", window=window, agent=True, human=True)["mode"] == "watch"
+    assert call("bind", protocol="mao.crossdesk.local/1", window=window, agent=True, human=True,
+                applications={"editor": {"revision": "r1", "generation": "g1", "tools": [
+                    {"name": "editor.inspect", "description": "Inspect the editor", "inputSchema": {}, "effect": "read"},
+                ]}})["mode"] == "watch"
+    catalog = call("application.catalog", applicationId="editor")
+    assert catalog["applicationId"] == "editor" and catalog["revision"] == "r1"
+    assert catalog["generation"] == "g1" and catalog["tools"][0]["name"] == "editor.inspect"
+    assert call("application.catalog", False, applicationId="unknown")["error"] == "application_not_registered"
+    assert call("application.call", False, applicationId="editor", tool="unknown", input={},
+                applicationRevision="r1", applicationGeneration="g1")["error"] == "application_tool_not_registered"
+    assert call("application.call", False, applicationId="editor", tool="editor.inspect", input={},
+                applicationRevision="stale", applicationGeneration="g1")["error"] == "stale_application_revision"
+    assert call("application.call", False, applicationId="editor", tool="editor.inspect", input={},
+                applicationRevision="r1", applicationGeneration="g1")["error"] == "application_provider_unavailable"
     competing = subprocess.run([host_path], input=json.dumps({
         "op":"bind","protocol":"mao.crossdesk.local/1","window":window,"session":secrets.token_hex(24),
         "target":"different-machine","agent":True,"human":True})+"\n", text=True, capture_output=True, timeout=3, **hidden)
