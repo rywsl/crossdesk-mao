@@ -53,6 +53,11 @@ python apps/mao/release_verify.py build/mao/releases/0.1.0-rc.1
 
 The verifier checks exact manifest fields, artifact size and digest, source archive receipt and license, envelope consistency, publication gaps and the host's offline `--self-test`. It never signs, uploads or marks an unsigned candidate ready.
 
+All MAO verification and staging subprocesses use the shared Windows
+`CREATE_NO_WINDOW` policy. `check_test_processes.py` is a source guard for the
+test harness and fails when a future `subprocess.run` or `Popen` call omits that
+policy, preventing transient simulation-console windows during tests.
+
 ## Parent contract
 
 Only use this build as a child of a trusted, user-authorized parent. It trusts the inherited pipes. It cannot authenticate an arbitrary parent, obtain OS privileges, switch the authorized target or manage enrollment. The parent must keep a visible sharing indicator and a local revoke action. No credentials are required by the child.

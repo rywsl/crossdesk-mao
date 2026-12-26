@@ -21,6 +21,8 @@ import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 
+from windows_process import WINDOWLESS_SUBPROCESS_KWARGS
+
 ROOT = Path(__file__).resolve().parents[2]
 SOURCES = [
     "LICENSE", "apps/mao/README.md", "apps/mao/host.cpp", "apps/mao/consent.h",
@@ -39,9 +41,7 @@ PROTOCOL = "mao.crossdesk.local/1"
 
 def run(*args, cwd=ROOT):
     kwargs = {"cwd": cwd, "capture_output": True, "check": True, "timeout": 180}
-    hidden = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-    if hidden:
-        kwargs["creationflags"] = hidden
+    kwargs.update(WINDOWLESS_SUBPROCESS_KWARGS)
     return subprocess.run(args, **kwargs).stdout.decode("utf8").strip()
 
 

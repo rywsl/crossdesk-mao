@@ -8,11 +8,13 @@ import sys
 import time
 from pathlib import Path
 
+from windows_process import WINDOWLESS_SUBPROCESS_KWARGS
+
 host_path, fixture_path = sys.argv[1:]
 ui = ctypes.windll.user32
 ui.GetForegroundWindow.restype = ctypes.c_void_p
 ui.PostMessageW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_size_t, ctypes.c_ssize_t]
-hidden = {"creationflags": subprocess.CREATE_NO_WINDOW}
+hidden = WINDOWLESS_SUBPROCESS_KWARGS
 fixture = subprocess.Popen([fixture_path], stdout=subprocess.PIPE, text=True, **hidden)
 hwnd, pid, created = fixture.stdout.readline().strip().split()
 assert int(pid) == fixture.pid

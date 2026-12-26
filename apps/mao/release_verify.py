@@ -9,6 +9,8 @@ import sys
 import zipfile
 from pathlib import Path
 
+from windows_process import WINDOWLESS_SUBPROCESS_KWARGS
+
 PROTOCOL = "mao.crossdesk.local/1"
 
 
@@ -70,7 +72,8 @@ def verify(root: Path) -> dict:
         fail("unsigned staged release must remain not ready")
     if "signature" not in missing or "uploadReceipt" not in missing:
         fail("publication metadata does not report signing and upload gaps")
-    result = subprocess.run([str(binary), "--self-test"], capture_output=True, text=True, timeout=10)
+    result = subprocess.run([str(binary), "--self-test"], capture_output=True, text=True, timeout=10,
+                            **WINDOWLESS_SUBPROCESS_KWARGS)
     if result.returncode != 0:
         fail("host self-test failed")
     receipt = json.loads(result.stdout)
