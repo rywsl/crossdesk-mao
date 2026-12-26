@@ -117,6 +117,23 @@ class ApplicationBroker {
                                                     "application_catalog_limit");
       if (!application.prompts.is_null()) Require(application.prompts.size() <= kMaxApplicationToolCount,
                                                   "application_catalog_limit");
+      if (!application.resources.is_null()) {
+        for (const auto& resource : application.resources) {
+          Require(resource.is_object() && resource.contains("uri") && resource.at("uri").is_string(),
+                  "invalid_application_resource");
+          const auto uri = resource.at("uri").get<std::string>();
+          Require(!uri.empty() && uri.size() <= 512 && uri.find('\r') == std::string::npos &&
+                      uri.find('\n') == std::string::npos,
+                  "invalid_application_resource");
+        }
+      }
+      if (!application.prompts.is_null()) {
+        for (const auto& prompt : application.prompts) {
+          Require(prompt.is_object() && prompt.contains("name") && prompt.at("name").is_string() &&
+                      SafeApplicationId(prompt.at("name").get<std::string>()),
+                  "invalid_application_prompt");
+        }
+      }
       Require(applications_.emplace(application_id, std::move(application)).second,
               "duplicate_application");
     }
