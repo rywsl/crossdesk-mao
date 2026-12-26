@@ -136,6 +136,12 @@ void PosixDesktop::Pause() {
   capturer_->Stop();
   running_ = false;
   Release();
+  {
+    std::lock_guard lock(mutex_);
+    frame_.clear();
+    frame_width_ = 0;
+    frame_height_ = 0;
+  }
 }
 
 bool PosixDesktop::Current() const {
