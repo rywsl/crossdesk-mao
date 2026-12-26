@@ -75,6 +75,20 @@ verification, `verifyUrl` for each of `artifact`, `manifest` and
 `sourceArchive`. Keep the plan private because pre-signed URL query strings
 authorize the upload.
 
+For a local S3-compatible acceptance run, use the disposable RustFS harness.
+It starts the official `rustfs/rustfs` container, creates a temporary bucket,
+generates short-lived SigV4 URLs, runs the same publisher, and checks the
+resulting PUT and HEAD receipt. The candidate remains `ready: false` until a
+real signature and download URL are supplied.
+
+```sh
+python apps/mao/verify_rustfs_publication.py build/mao/releases/0.1.0-rc.1
+```
+
+The harness removes its container and volume on completion. Add `--keep` when
+debugging the local object store. This validates the S3-compatible publication
+path only and does not represent a public S3/COS upload.
+
 ## Parent contract
 
 Only use this build as a child of a trusted, user-authorized parent. It trusts the inherited pipes. It cannot authenticate an arbitrary parent, obtain OS privileges, switch the authorized target or manage enrollment. The parent must keep a visible sharing indicator and a local revoke action. No credentials are required by the child.
