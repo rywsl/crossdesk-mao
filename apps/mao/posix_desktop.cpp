@@ -74,11 +74,38 @@ PosixDesktop::~PosixDesktop() {
 }
 
 void PosixDesktop::OnFrame(unsigned char* data, int size, int width, int height,
-                           const char*, const MiniRtcNativeVideoFrame*) {
+                           const char*, const MiniRtcNativeVideoFrame* native_frame) {
   if (!data || width <= 0 || height <= 0 ||
       static_cast<size_t>(width) * static_cast<size_t>(height) > 16'777'216 ||
-      size < width * height * 3 / 2)
+      size < width * height * 3 / 2) {
+    // ScreenCaptureKit keeps the CVPixelBuffer in the native frame and asks
+    // consumers to materialize NV12 on demand. Copy it before the callback
+    // returns because the borrowed native frame has connection scope.
+    const auto required = static_cast<size_t>(std::max(0, width)) *
+                          static_cast<size_t>(std::max(0, height)) * 3 / 2;
+    if (width <= 0 || height <= 0 || !native_frame || !native_frame->owner ||
+        !native_frame->copy_to_nv12 || required > 16'777'216) return;
+    auto converted_nv12 = std::vector<unsigned char>(required);
+    if (native_frame->copy_to_nv12(native_frame->owner, converted_nv12.data(),
+                                   required) != 0)
+      return;
+    data = converted_nv12.data();
+    size = static_cast<int>(converted_nv12.size());
+    // Keep the temporary NV12 buffer alive through conversion below.
+    std::vector<unsigned char> converted(static_cast<size_t>(width) * height * 4);
+    const int result = libyuv::NV12ToARGB(
+        data, width, data + static_cast<size_t>(width) * height, width,
+        converted.data(), width * 4, width, height);
+    if (result != 0) return;
+    {
+      std::lock_guard lock(mutex_);
+      frame_ = std::move(converted);
+      frame_width_ = width;
+      frame_height_ = height;
+    }
+    frame_ready_.notify_all();
     return;
+  }
   std::vector<unsigned char> converted(static_cast<size_t>(width) * height * 4);
   const int result = libyuv::NV12ToARGB(
       data, width, data + static_cast<size_t>(width) * height, width,
