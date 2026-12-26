@@ -13,6 +13,7 @@
 
 #include <filesystem>
 #include <mutex>
+#include <cstdlib>
 #include <vector>
 
 #include "spdlog/sinks/rotating_file_sink.h"
@@ -28,6 +29,13 @@
 namespace crossdesk {
 
 namespace {
+
+#if !defined(_WIN32) && !defined(__OHOS__)
+bool ProtocolLoggingEnabled() {
+  const char* value = std::getenv("CROSSDESK_MAO_PROTOCOL");
+  return value && std::string(value) == "1";
+}
+#endif
 
 #if defined(__OHOS__)
 class HarmonyLogSink final : public spdlog::sinks::base_sink<std::mutex> {
@@ -100,7 +108,8 @@ std::shared_ptr<spdlog::logger> get_logger() {
 #elif defined(__OHOS__)
     sinks.push_back(std::make_shared<HarmonyLogSink>());
 #else
-    sinks.push_back(std::make_shared<spdlog::sinks::stdout_color_sink_mt>());
+    if (!ProtocolLoggingEnabled())
+      sinks.push_back(std::make_shared<spdlog::sinks::stdout_color_sink_mt>());
 #endif
     auto logger = std::make_shared<spdlog::logger>(g_logger_name, sinks.begin(),
                                                    sinks.end());
