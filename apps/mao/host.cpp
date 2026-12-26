@@ -86,7 +86,7 @@ static int Run() {
     watchdog.join();
     throw std::runtime_error("emergency_stop_unavailable");
   }
-  std::cout << R"({"ok":true,"protocol":"mao.crossdesk.local/1","epoch":1,"mode":"watch"})" << std::endl;
+  std::cout << R"({"ok":true,"protocol":"mao.crossdesk.local/1","epoch":1,"mode":"watch","targetScope":"window","windowTargets":true})" << std::endl;
   try {
     Json msg;
     while (Read(msg)) {
@@ -178,6 +178,7 @@ static int Run() {
   Require(PrivatePipe(STDIN_FILENO) && PrivatePipe(STDOUT_FILENO), "private_pipe_required");
   Json config;
   Require(Read(config) && config.value("op", "") == "bind", "binding_required");
+  Require(!config.contains("window"), "window_selection_unsupported");
   Session session(config);
   PosixDesktop desktop(config.value("display", 0));
   std::mutex lock;
@@ -191,7 +192,8 @@ static int Run() {
   });
   std::cout << Json{{"ok", true}, {"protocol", "mao.crossdesk.local/1"},
                     {"epoch", 1}, {"mode", "watch"},
-                    {"platform", HostPlatformName()}}
+                    {"platform", HostPlatformName()}, {"targetScope", "display"},
+                    {"windowTargets", false}}
                    .dump()
             << std::endl;
   try {

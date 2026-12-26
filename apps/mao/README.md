@@ -28,7 +28,7 @@ python apps/mao/verify.py build/mao/mao-host-test.exe build/mao/fixture.exe
 
 Run the production host with `--self-test` to check the wire decoder, initial watch state and revocation before activating an update. This check never starts a desktop session. It returns a single JSON record with probe version 1 and input disabled. A test build refuses this command. Require an independently authenticated manifest and matching binary digest before running preflight.
 
-## Windows candidate staging
+## Cross-platform candidate staging
 
 Use the existing MinGW and nlohmann_json build environment. Run the following from a committed checkout. Choose an unused version directory, a sequence above the current signed channel and a future UTC expiry.
 
@@ -36,7 +36,14 @@ Use the existing MinGW and nlohmann_json build environment. Run the following fr
 python apps/mao/stage_release.py build/mao/releases --version 0.1.0-rc.1 --sequence 1 --expires 2027-01-31T00:00:00Z
 ```
 
-This builds a fresh x64 host from the staged source, checks imports, runs offline preflight and includes corresponding source plus notices. The test executable and any credentials are excluded. The version directory contains the executable, source-and-notices.zip and exact canonical manifest bytes. Keep signing and publication separate. If the PE file receives an OS signature, recompute size and SHA-256 before signing the manifest. Use an Ed25519 signature over the final manifest, then provide MAO with the manifest object, Base64 signature and temporary HTTPS download URL. The optional `--fallback` accepts an explicitly approved prior host digest. A candidate alone cannot authorize activation.
+On a target Windows, macOS or Linux host, the script uses the native `xmake` `mao-crossdesk-host` target. Windows MinGW remains a fallback when xmake is unavailable. A prebuilt matching binary can still be supplied with `--binary`.
+
+```sh
+python apps/mao/stage_release.py build/mao/releases --version 0.1.0-rc.1 --sequence 1 \
+  --expires 2027-01-31T00:00:00Z --download-url https://downloads.example.invalid/mao/0.1.0-rc.1/mao-crossdesk-host
+```
+
+The stage checks imports or native dependencies, runs offline preflight and includes corresponding source plus notices. The test executable and credentials are excluded from the release artifact. The version directory contains the executable, source-and-notices.zip, canonical manifest bytes, `publication.json` and an unsigned envelope template. `publication.json` records the S3/COS/HTTPS provider and reports missing `downloadUrl`, signature and upload receipt when no final URL was supplied. Keep signing and publication separate. If the binary receives an OS signature, recompute size and SHA-256 before signing the manifest. Use an Ed25519 signature over the final manifest, then provide MAO with the manifest object, Base64 signature and HTTPS download URL. The optional `--fallback` accepts an explicitly approved prior host digest. A candidate alone cannot authorize activation.
 
 ## Parent contract
 
@@ -54,6 +61,6 @@ For a reviewed application configuration recipe, also request `checkboxes: true`
 
 An authorized agent may send `enable_checkbox` with the observed `box`, current frame, epoch and next sequence number. The host checks the original control identity, geometry, enabled state and unchecked value again, sends one targeted click and reads the state back. This command cannot toggle an enabled setting off. Verify the setting with another capture and independently verify the application MCP identity before resuming work. An uncertain delivery revokes control. Never repeat it blindly.
 
-On macOS and Linux the host captures the selected local display and routes normalized mouse, keyboard and committed text input through the platform backend. A display index can be supplied in the bind object as `display`; index zero is the default. macOS requires Screen Recording and Accessibility permissions. Linux follows the available X11, Wayland portal and AT-SPI backend, so a missing permission or unavailable backend is reported as a stable error and does not fall back to a public listener.
+On macOS and Linux the host captures the selected local display and routes normalized mouse, keyboard and committed text input through the platform backend. A display index can be supplied in the bind object as `display`; index zero is the default. The bind reply declares `targetScope=display` and `windowTargets=false`, and rejects a caller-supplied window identity with `window_selection_unsupported`. macOS requires Screen Recording and Accessibility permissions. Linux follows the available X11, Wayland portal and AT-SPI backend, so a missing permission or unavailable backend is reported as a stable error and does not fall back to a public listener.
 
 The Windows adapter still covers compatible client windows only. The macOS and Linux adapters do not claim per-window capture or checkbox automation. None of the adapters implement remote transport. Do not distribute the test build as a signed release.

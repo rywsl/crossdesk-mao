@@ -15,6 +15,8 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
+import urllib.parse
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
@@ -89,6 +91,35 @@ def dependency_receipt(binary, platform_name):
     return [line.strip() for line in output.splitlines()[1:] if line.strip()]
 
 
+def xmake_platform(platform_name):
+    return {"win32": "windows", "darwin": "macosx", "linux": "linux"}[platform_name]
+
+
+def build_native_host(platform_name, arch):
+    """Build the host with the repository's native xmake target."""
+    xmake = shutil.which("xmake")
+    require(xmake, "xmake is required for native macOS/Linux staging")
+    started = time.time()
+    run(xmake, "f", "-y", "-m", "release", f"-p", xmake_platform(platform_name), f"-a", arch,
+        "--CROSSDESK_BUILD_DESKTOP=n", "--CROSSDESK_BUILD_CLI=n", "--CROSSDESK_BUILD_MAO=y")
+    run(xmake, "build", "mao-crossdesk-host")
+    expected = artifact_name(platform_name)
+    candidates = sorted((item for item in (ROOT / "build").rglob(expected)
+                         if item.stat().st_mtime >= started),
+                        key=lambda item: item.stat().st_mtime, reverse=True)
+    require(candidates, f"xmake did not produce {expected}")
+    return candidates[0], xmake
+
+
+def validate_download_url(value):
+    if value is None:
+        return None
+    parsed = urllib.parse.urlparse(value)
+    require(parsed.scheme == "https" and parsed.netloc and not parsed.username and not parsed.password,
+            "Download URL must be HTTPS without embedded credentials")
+    return value
+
+
 def copy_source(source_root, destination):
     for name in SOURCES:
         source = source_root / name
@@ -117,11 +148,17 @@ def main():
     parser.add_argument("--fallback")
     parser.add_argument("--platform", choices=["win32", "darwin", "linux"])
     parser.add_argument("--arch", choices=["x64", "arm64", "ia32"])
+    parser.add_argument("--download-url", help="final HTTPS URL for the staged host object")
+    parser.add_argument("--publication-provider", choices=["s3", "cos", "https"], default="https",
+                        help="publication target recorded in publication.json")
     parser.add_argument("--binary", type=Path,
                         help="prebuilt host from a matching xmake/CI build")
     args = parser.parse_args()
     platform_name = args.platform or current_platform()
     arch = args.arch or current_arch()
+    require(platform_name != "darwin" or arch != "ia32", "macOS does not support ia32 host staging")
+    require(platform_name != "linux" or arch != "ia32", "Linux does not support ia32 host staging")
+    download_url = validate_download_url(args.download_url)
     require(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", args.version), "Invalid version")
     require(0 < args.sequence < 2**53, "Invalid channel sequence")
     expires = datetime.fromisoformat(args.expires.replace("Z", "+00:00"))
@@ -136,14 +173,19 @@ def main():
     supplied = args.binary.resolve() if args.binary else None
     require(supplied is None or supplied.is_file(), "Binary does not exist")
     compiler = None
+    builder = None
     flags = []
     build_mode = "prebuilt"
     if supplied is None:
         require(platform_name == current_platform(), "Cross-platform staging requires --binary from the target host")
-        require(platform_name == "win32", "Build the macOS/Linux host with xmake and pass --binary")
-        compiler = Path(shutil.which("g++") or "").resolve(strict=True)
-        require(run(compiler, "-dumpmachine") == "x86_64-w64-mingw32", "Use x64 MinGW")
-        build_mode = "local-mingw"
+        if shutil.which("xmake"):
+            supplied, builder = build_native_host(platform_name, arch)
+            build_mode = "xmake-native"
+        else:
+            require(platform_name == "win32", "xmake is required for native macOS/Linux staging")
+            compiler = Path(shutil.which("g++") or "").resolve(strict=True)
+            require(run(compiler, "-dumpmachine") == "x86_64-w64-mingw32", "Use x64 MinGW")
+            build_mode = "local-mingw"
 
     destination = args.destination.resolve() / args.version
     require(not destination.exists(), "Version already staged")
@@ -156,7 +198,7 @@ def main():
         target.parent.mkdir(parents=True)
         if supplied:
             shutil.copyfile(supplied, target)
-        else:
+        elif build_mode == "local-mingw":
             flags = ["-std=c++17", "-O1", "-static", "-Wl,--no-insert-timestamp",
                      "-Ibuild/mao/include", "-Ilibs/wire/include", "apps/mao/host.cpp",
                      "libs/wire/src/remote_action.cpp", "-lcrypt32", "-lgdi32", "-luser32", "-lshell32"]
@@ -165,8 +207,13 @@ def main():
         require(preflight == {"component": "host", "protocol": PROTOCOL, "probe": 1, "input": False},
                 "Self-test failed")
         dependencies = dependency_receipt(target, platform_name)
+        tool_version = None
+        if compiler:
+            tool_version = run(compiler, "-dumpfullversion")
+        elif builder:
+            tool_version = run(builder, "--version").splitlines()[0]
         receipts = {"source": commit, "platform": platform_name, "arch": arch, "buildMode": build_mode,
-                    "compiler": run(compiler, "-dumpfullversion") if compiler else None, "flags": flags,
+                    "compiler": tool_version, "flags": flags,
                     "dependencies": dependencies, "headerDigest": digest(source / JSON_HEADER)
                     if (source / JSON_HEADER).is_file() else None, "preflight": preflight}
         (source / "build.json").write_text(json.dumps(receipts, indent=2), encoding="utf8")
@@ -179,6 +226,20 @@ def main():
             for item in sorted(source.rglob("*")):
                 if item.is_file():
                     archive.write(item, item.relative_to(source))
+        publication = {
+            "provider": args.publication_provider,
+            "artifact": target.relative_to(stage).as_posix(),
+            "manifest": "manifest.unsigned.json",
+            "sourceArchive": "source-and-notices.zip",
+            "downloadUrl": download_url,
+            "ready": bool(download_url),
+            "missing": [] if download_url else ["downloadUrl", "signature", "uploadReceipt"],
+            "note": "The manifest still requires an Ed25519 signature over manifest.unsigned.json before activation.",
+        }
+        (stage / "publication.json").write_text(json.dumps(publication, indent=2), encoding="utf8")
+        (stage / "manifest-envelope.template.json").write_text(json.dumps({
+            "manifest": manifest, "signature": "<base64-ed25519-signature>", "url": download_url or "<https-download-url>",
+        }, sort_keys=True, separators=(",", ":")), encoding="utf8")
         shutil.rmtree(source)
         stage.rename(destination)
     print(destination)
