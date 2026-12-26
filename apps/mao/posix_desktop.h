@@ -11,6 +11,7 @@
 #include <mutex>
 #include <set>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "device_controller_factory.h"
@@ -54,7 +55,7 @@ class PosixDesktop {
   int frame_height_ = 0;
   bool initialized_ = false;
   bool running_ = false;
-  std::set<std::pair<std::size_t, std::uint32_t>> pressed_keys_;
+  std::set<std::tuple<std::size_t, std::uint32_t, bool>> pressed_keys_;
 };
 
 }  // namespace crossdesk::mao

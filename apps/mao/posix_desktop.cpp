@@ -170,7 +170,7 @@ bool PosixDesktop::Input(const RemoteAction& action) {
     return keyboard_->SendTextCommand(action.text) == 0;
   if (action.type != ControlType::keyboard) return false;
   const bool down = action.k.flag == KeyFlag::key_down;
-  const auto key = std::make_pair(action.k.key_value, action.k.scan_code);
+  const auto key = std::make_tuple(action.k.key_value, action.k.scan_code, action.k.extended);
   if (!down && !pressed_keys_.count(key)) return false;
   if (keyboard_->SendKeyboardCommand(static_cast<int>(action.k.key_value), down,
                                      action.k.scan_code, action.k.extended) != 0)
@@ -183,9 +183,9 @@ bool PosixDesktop::Input(const RemoteAction& action) {
 bool PosixDesktop::Release() {
   bool ok = true;
   if (keyboard_) {
-    for (const auto& [key, scan_code] : pressed_keys_)
+    for (const auto& [key, scan_code, extended] : pressed_keys_)
       ok = keyboard_->SendKeyboardCommand(static_cast<int>(key), false,
-                                          scan_code, false) == 0 && ok;
+                                          scan_code, extended) == 0 && ok;
   }
   pressed_keys_.clear();
   if (mouse_) ok = mouse_->ReleasePressedButtons() == kAllMouseButtons && ok;
