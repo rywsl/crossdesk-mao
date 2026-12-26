@@ -28,6 +28,12 @@ option("CROSSDESK_BUILD_CLI")
     set_description("Build the terminal controller")
 option_end()
 
+option("CROSSDESK_BUILD_MAO")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Build the MAO local window host without the desktop GUI")
+option_end()
+
 -- The GUI can stay disabled for MAO, but macOS/Linux hosts reuse the native
 -- capture and input object targets. Keep those platform objects available
 -- without forcing the CrossDesk desktop binary itself to be built.
@@ -152,12 +158,6 @@ if build_cli then
     end
     includes(path.join(source_dir, "apps/cli/xmake.lua"))
 end
-
-option("CROSSDESK_BUILD_MAO")
-    set_default(false)
-    set_showmenu(true)
-    set_description("Build the MAO local window host without the desktop GUI")
-option_end()
 
 if has_config("CROSSDESK_BUILD_MAO") then
     target("mao-crossdesk-host")
