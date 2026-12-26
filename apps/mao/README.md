@@ -105,7 +105,8 @@ tool contains `name`, `inputSchema`, and optional `description` and `effect`.
 `application.catalog` returns only this registered catalog. The host rejects
 unknown applications and tools, stale revisions or generations, oversized
 inputs, and calls while a desktop writer is active. A trusted embedding can
-install the C++ application-provider callback for registered tools. The
+call `InstallMaoApplicationProvider` before starting the host loop to install
+the C++ application-provider callback for registered tools. The
 standalone release host has no external URL, TCP, shell, or subprocess
 fallback. Without an installed provider, catalog discovery succeeds and calls
 fail closed with `application_provider_unavailable`.

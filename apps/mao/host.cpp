@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "window.h"
 #include "consent.h"
+#include "application_provider.h"
 #include <future>
 #include <functional>
 #include <memory>
@@ -22,6 +23,19 @@
 #endif
 
 using namespace crossdesk::mao;
+
+namespace crossdesk::mao {
+
+static MaoApplicationProvider& InstalledApplicationProvider() {
+  static MaoApplicationProvider provider;
+  return provider;
+}
+
+void InstallMaoApplicationProvider(MaoApplicationProvider provider) {
+  InstalledApplicationProvider() = std::move(provider);
+}
+
+}  // namespace crossdesk::mao
 
 namespace {
 
@@ -74,10 +88,10 @@ std::string ApplicationRevision(const Json& object, const char* key) {
  */
 class ApplicationBroker {
  public:
-  using CallHandler = std::function<Json(const std::string&, const std::string&, const Json&)>;
+  using CallHandler = MaoApplicationProvider;
 
   explicit ApplicationBroker(const Json& manifest, CallHandler handler = {})
-      : handler_(std::move(handler)) {
+      : handler_(handler ? std::move(handler) : InstalledApplicationProvider()) {
     Require(manifest.is_object() && manifest.dump().size() <= kMaxApplicationCatalogBytes,
             "invalid_application_catalog");
     Require(manifest.size() <= kMaxApplicationCount, "application_catalog_limit");
