@@ -242,6 +242,8 @@ Json RequestParentApplicationProvider(const Json& request) {
               response.value("type", "") == "application_provider.response" &&
               response.value("requestId", "") == request_id,
           "application_provider_protocol_error");
+  Require(response.dump().size() <= kMaxApplicationInputBytes + 4096,
+          "application_provider_result_limit");
   if (!response.value("ok", false)) {
     const auto error = response.value("error", "application_provider_unavailable");
     throw std::runtime_error(error);
@@ -262,7 +264,7 @@ static bool Read(Json& message) {
       message = Json::parse(line, nullptr, false);
       return true;
     }
-    if (line.size() >= 65536) return false;
+    if (line.size() >= 2 * 1024 * 1024) return false;
     line.push_back(c);
   }
   return false;
