@@ -31,10 +31,13 @@ constexpr std::size_t kMaxApplicationCatalogBytes = 1024 * 1024;
 constexpr std::size_t kMaxApplicationInputBytes = 256 * 1024;
 
 bool SafeApplicationId(const std::string& value) {
-  if (value.empty() || value.size() > 128) return false;
-  for (const unsigned char c : value) {
-    if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
-          (c >= '0' && c <= '9') || c == '_' || c == '.' || c == ':' || c == '-')) {
+  if (value.empty() || value.size() > 101) return false;
+  for (std::size_t index = 0; index < value.size(); ++index) {
+    const unsigned char c = static_cast<unsigned char>(value[index]);
+    const bool alpha_numeric = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+                               (c >= '0' && c <= '9');
+    if ((index == 0 && !alpha_numeric) ||
+        (index > 0 && !alpha_numeric && c != '_' && c != '.' && c != '-')) {
       return false;
     }
   }
