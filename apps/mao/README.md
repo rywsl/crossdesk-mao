@@ -1,6 +1,6 @@
 # MAO local window host
 
-Build the MAO component separately from the desktop GUI. The target links the fork's existing CrossDesk wire implementation. It does not require Slint, a public directory, a listener, a saved profile or MiniRTC for local use.
+Build the MAO component separately from the desktop GUI. The target links the fork's existing CrossDesk wire implementation. It does not require Slint, a public directory, a listener or a saved profile. Windows uses the native window adapter. macOS and Linux use the existing CrossDesk screen-capture and input backends through a GUI-free host adapter.
 
 ```sh
 xmake f --CROSSDESK_BUILD_DESKTOP=n --CROSSDESK_BUILD_CLI=n --CROSSDESK_BUILD_MAO=y
@@ -54,4 +54,6 @@ For a reviewed application configuration recipe, also request `checkboxes: true`
 
 An authorized agent may send `enable_checkbox` with the observed `box`, current frame, epoch and next sequence number. The host checks the original control identity, geometry, enabled state and unchecked value again, sends one targeted click and reads the state back. This command cannot toggle an enabled setting off. Verify the setting with another capture and independently verify the application MCP identity before resuming work. An uncertain delivery revokes control. Never repeat it blindly.
 
-The current backend covers compatible Windows client windows only. It does not verify every application, supply a full desktop stream, or implement remote transport. Do not distribute this test build as a signed release.
+On macOS and Linux the host captures the selected local display and routes normalized mouse, keyboard and committed text input through the platform backend. A display index can be supplied in the bind object as `display`; index zero is the default. macOS requires Screen Recording and Accessibility permissions. Linux follows the available X11, Wayland portal and AT-SPI backend, so a missing permission or unavailable backend is reported as a stable error and does not fall back to a public listener.
+
+The Windows adapter still covers compatible client windows only. The macOS and Linux adapters do not claim per-window capture or checkbox automation. None of the adapters implement remote transport. Do not distribute the test build as a signed release.

@@ -10,6 +10,10 @@
 #ifdef _WIN32
 #include <fcntl.h>
 #include <io.h>
+#else
+#include <sys/stat.h>
+#include <unistd.h>
+#include "posix_desktop.h"
 #endif
 
 using namespace crossdesk::mao;
@@ -155,6 +159,107 @@ static int Run() {
 }
 #endif
 
+#ifndef _WIN32
+static bool PrivatePipe(int descriptor) {
+  struct stat info{};
+  if (fstat(descriptor, &info) != 0) return false;
+  return S_ISFIFO(info.st_mode) || S_ISSOCK(info.st_mode);
+}
+
+static const char* HostPlatformName() {
+#if defined(__APPLE__)
+  return "macos";
+#else
+  return "linux";
+#endif
+}
+
+static int Run() {
+  Require(PrivatePipe(STDIN_FILENO) && PrivatePipe(STDOUT_FILENO), "private_pipe_required");
+  Json config;
+  Require(Read(config) && config.value("op", "") == "bind", "binding_required");
+  Session session(config);
+  PosixDesktop desktop(config.value("display", 0));
+  std::mutex lock;
+  std::atomic<bool> done{false};
+  std::thread watchdog([&] {
+    while (!done.load()) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(50));
+      std::lock_guard guard(lock);
+      if (session.Expire(Clock::now())) desktop.Release();
+    }
+  });
+  std::cout << Json{{"ok", true}, {"protocol", "mao.crossdesk.local/1"},
+                    {"epoch", 1}, {"mode", "watch"},
+                    {"platform", HostPlatformName()}}
+                   .dump()
+            << std::endl;
+  try {
+    Json msg;
+    while (Read(msg)) {
+      Json reply;
+      bool quit = false;
+      {
+        std::unique_lock guard(lock);
+        try {
+          if (session.Expire(Clock::now())) desktop.Release();
+          const auto op = msg.at("op").get<std::string>();
+          if (op == "revoke") {
+            session.Revoke();
+            quit = true;
+            Require(desktop.Release(), "release_unconfirmed");
+          } else {
+            session.Check(msg);
+            if (op == "capture") {
+              guard.unlock();
+              try { reply = desktop.Capture(); }
+              catch (...) { guard.lock(); throw; }
+              guard.lock();
+              session.Check(msg);
+              reply["frame"] = session.Captured(Clock::now());
+            } else if (op == "grant") {
+              session.Grant(msg, Clock::now());
+            } else if (op == "pause") {
+              session.Fence();
+              desktop.Pause();
+            } else if (op == "heartbeat") {
+              session.Authorize(msg, Clock::now(), false);
+            } else if (op == "input") {
+              auto action = Decode(msg.at("packet"));
+              session.Authorize(msg, Clock::now(), true);
+              if (!desktop.Input(action)) {
+                session.Revoke();
+                desktop.Release();
+                throw std::runtime_error("effect_unknown");
+              }
+              reply["status"] = "dispatched";
+            } else if (op == "enable_checkbox") {
+              throw std::runtime_error("UNSUPPORTED_OPERATION");
+            } else {
+              throw std::runtime_error("unsupported_operation");
+            }
+          }
+          reply["ok"] = true;
+        } catch (const std::runtime_error& error) {
+          reply = {{"ok", false}, {"error", error.what()}};
+        } catch (...) {
+          reply = {{"ok", false}, {"error", "invalid_request"}};
+        }
+        reply["epoch"] = session.epoch();
+        reply["writer"] = session.writer();
+        quit = quit || session.revoked();
+      }
+      std::cout << reply.dump() << std::endl;
+      if (quit || !std::cout) break;
+    }
+  } catch (...) {
+  }
+  done = true;
+  watchdog.join();
+  return desktop.Release() ? 0 : 2;
+}
+#endif
+
 int main(int argc, char** argv) {
 #ifdef _WIN32
   // Offline compatibility check. This path cannot bind a session or open a window.
@@ -178,7 +283,32 @@ int main(int argc, char** argv) {
   catch (const std::runtime_error& error) { std::cout << Json{{"ok",false},{"error",error.what()}}.dump() << std::endl; return 1; }
   catch (...) { std::cout << R"({"ok":false,"error":"binding_unavailable"})" << std::endl; return 1; }
 #else
-  std::cout << R"({"ok":false,"error":"platform_unavailable"})" << std::endl;
-  return 1;
+  if (argc == 2 && std::string(argv[1]) == "--self-test") {
+    try {
+      Session probe({{"protocol", "mao.crossdesk.local/1"},
+                     {"session", "offline-compatibility-check"},
+                     {"target", "none"}});
+      const auto action = Decode({{"type", 13u}, {"text", "probe"}});
+      Require(action.text == "probe" && !probe.active() && probe.epoch() == 1,
+              "probe_failed");
+      probe.Revoke();
+      Require(probe.revoked() && !probe.active(), "probe_failed");
+      std::cout << R"({"component":"host","protocol":"mao.crossdesk.local/1","probe":1,"input":false})"
+                << std::endl;
+      return 0;
+    } catch (...) {
+      return 2;
+    }
+  }
+  if (argc != 1) return 2;
+  try { return Run(); }
+  catch (const std::runtime_error& error) {
+    std::cout << Json{{"ok", false}, {"error", error.what()}}.dump()
+              << std::endl;
+    return 1;
+  } catch (...) {
+    std::cout << R"({"ok":false,"error":"binding_unavailable"})" << std::endl;
+    return 1;
+  }
 #endif
 }

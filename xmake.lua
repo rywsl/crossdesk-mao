@@ -28,7 +28,12 @@ option("CROSSDESK_BUILD_CLI")
     set_description("Build the terminal controller")
 option_end()
 
-local build_desktop = desktop_platform and not is_config("CROSSDESK_BUILD_DESKTOP", false)
+-- The GUI can stay disabled for MAO, but macOS/Linux hosts reuse the native
+-- capture and input object targets. Keep those platform objects available
+-- without forcing the CrossDesk desktop binary itself to be built.
+local build_desktop = desktop_platform and
+    (not is_config("CROSSDESK_BUILD_DESKTOP", false) or
+     (has_config("CROSSDESK_BUILD_MAO") and not is_plat("windows")))
 local build_cli = has_config("CROSSDESK_BUILD_CLI")
 if build_cli and not desktop_platform then
     raise("CrossDesk CLI supports Windows, macOS and Linux")
@@ -161,6 +166,12 @@ if has_config("CROSSDESK_BUILD_MAO") then
         add_files(path.join(source_dir, "apps/mao/host.cpp"))
         if is_plat("windows") then
             add_syslinks("user32", "gdi32", "crypt32", "shell32")
+        else
+            add_deps("screen_capturer", "device_controller")
+            add_packages("libyuv")
+            add_files(path.join(source_dir, "apps/mao/posix_desktop.cpp"))
+            add_includedirs(path.join(source_dir, "apps/desktop/src/device_controller"),
+                path.join(source_dir, "apps/desktop/src/screen_capturer"))
         end
     target_end()
     if is_plat("windows") then
