@@ -226,14 +226,15 @@ def main():
             for item in sorted(source.rglob("*")):
                 if item.is_file():
                     archive.write(item, item.relative_to(source))
+        missing = ([] if download_url else ["downloadUrl"]) + ["signature", "uploadReceipt"]
         publication = {
             "provider": args.publication_provider,
             "artifact": target.relative_to(stage).as_posix(),
             "manifest": "manifest.unsigned.json",
             "sourceArchive": "source-and-notices.zip",
             "downloadUrl": download_url,
-            "ready": bool(download_url),
-            "missing": [] if download_url else ["downloadUrl", "signature", "uploadReceipt"],
+            "ready": not missing,
+            "missing": missing,
             "note": "The manifest still requires an Ed25519 signature over manifest.unsigned.json before activation.",
         }
         (stage / "publication.json").write_text(json.dumps(publication, indent=2), encoding="utf8")
