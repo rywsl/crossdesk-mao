@@ -28,6 +28,7 @@ SOURCES = [
     "LICENSE", "apps/mao/README.md", "apps/mao/host.cpp", "apps/mao/application_provider.h", "apps/mao/consent.h",
     "apps/mao/session.h", "apps/mao/window.h", "apps/mao/posix_desktop.cpp",
     "apps/mao/posix_desktop.h", "apps/mao/window_fixture.cpp", "apps/mao/verify.py",
+    "apps/mao/verify_web_selection.py",
     "apps/mao/stage_release.py", "apps/mao/release_verify.py",
     "apps/mao/publish_release.py", "apps/mao/windows_process.py",
     "apps/mao/check_test_processes.py",

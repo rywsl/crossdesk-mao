@@ -272,6 +272,17 @@ static bool Read(Json& message) {
 }
 
 #ifdef _WIN32
+static std::string SafeSelectionError(const std::runtime_error& error) {
+  static const std::set<std::string> safe_errors = {
+      "cancelled", "recursive_window", "invalid_window", "unavailable",
+      "untitled_window", "window_changed", "window_unavailable", "window_in_use",
+      "process_changed"};
+  const std::string detail = error.what();
+  return safe_errors.count(detail) ? detail : "selection_unavailable";
+}
+#endif
+
+#ifdef _WIN32
 static int Run() {
   // Only a pair of parent-owned pipes is supported. No TCP listener,
   // autonomous startup, command execution or shared CrossDesk profile.
@@ -300,6 +311,8 @@ static int Run() {
   Window* window = &test_window;
 #else
   Window* window = selected_window.get();
+  bool selection_armed = false;
+  std::string selection_error;
 #endif
   if (window) window->Size();
   std::mutex lock;
@@ -308,8 +321,14 @@ static int Run() {
   auto started = ready.get_future();
   std::thread watchdog([&] {
 #ifndef MAO_TEST_WINDOW
+    bool selection_hotkey_registered = false;
     try {
       Require(RegisterHotKey(nullptr, 2, MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, VK_F12), "shortcut_unavailable");
+      if (web_selection) {
+        Require(RegisterHotKey(nullptr, 1, MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, VK_F10),
+                "selection_hotkey_unavailable");
+        selection_hotkey_registered = true;
+      }
     } catch (...) { ready.set_value(false); return; }
 #endif
     ready.set_value(true);
@@ -319,14 +338,34 @@ static int Run() {
 #ifndef MAO_TEST_WINDOW
       MSG message;
       if (PeekMessageW(&message, nullptr, WM_HOTKEY, WM_HOTKEY, PM_REMOVE)) {
-        session.Revoke();
-        if (window) window->Release();
-        ExitProcess(0);
+        if (message.wParam == 2) {
+          session.Revoke();
+          if (window) window->Release();
+          ExitProcess(0);
+        }
+        if (message.wParam == 1 && selection_armed && !window) {
+          try {
+            auto candidate = std::make_unique<Window>(SelectForegroundWindow());
+            candidate->Size();
+            selected_window = std::move(candidate);
+            window = selected_window.get();
+            selection_armed = false;
+            selection_error.clear();
+            UnregisterHotKey(nullptr, 1);
+            selection_hotkey_registered = false;
+          } catch (const std::runtime_error& error) {
+            selection_error = SafeSelectionError(error);
+          }
+        }
       }
 #endif
       if (window && session.Expire(Clock::now()) && !window->Release()) session.Revoke();
       if (window && !window->Current()) session.Revoke();
     }
+#ifndef MAO_TEST_WINDOW
+    if (selection_hotkey_registered) UnregisterHotKey(nullptr, 1);
+    UnregisterHotKey(nullptr, 2);
+#endif
   });
   if (!started.get()) {
     watchdog.join();
@@ -351,33 +390,22 @@ static int Run() {
             session.Revoke();
             quit = true;
             if (window) Require(window->Release(), "release_unconfirmed");
-          } else if (!window && op == "select") {
+          } else if (op == "select") {
 #ifndef MAO_TEST_WINDOW
             session.Check(msg);
             Require(web_selection, "unsupported_operation");
-            try {
-              auto candidate = std::make_unique<Window>(SelectForegroundWindow());
-              candidate->Size();
-              selected_window = std::move(candidate);
-              window = selected_window.get();
+            if (window) {
               reply["mode"] = "watch";
               reply["targetScope"] = "window";
               reply["windowTargets"] = true;
               reply["selectionPending"] = false;
-            } catch (const std::runtime_error& error) {
-              // A bad foreground target is a retryable selection result. Do
-              // not tear down the private pipe or expose native diagnostics.
-              selected_window.reset();
-              window = nullptr;
-              static const std::set<std::string> safe_errors = {
-                  "cancelled", "recursive_window", "invalid_window", "unavailable",
-                  "untitled_window", "window_changed", "window_unavailable", "window_in_use",
-                  "process_changed"};
-              const std::string detail = error.what();
+            } else {
+              selection_armed = true;
               reply["mode"] = "selection_pending";
               reply["selection"] = "required";
               reply["selectionPending"] = true;
-              reply["selectionError"] = safe_errors.count(detail) ? detail : "selection_unavailable";
+              reply["selectionArmed"] = true;
+              if (!selection_error.empty()) reply["selectionError"] = selection_error;
             }
 #else
             throw std::runtime_error("unsupported_operation");

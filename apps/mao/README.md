@@ -15,6 +15,15 @@ The Windows test takes paths to the two executables and creates its own offscree
 python apps/mao/verify.py path/to/mao-host-test.exe path/to/mao-window-fixture.exe
 ```
 
+The Web selection handshake can be checked separately with the release host. It
+verifies the pending response, host-thread hotkey arm, retry-safe selection
+response and revoke path. A desktop target is optional because an invalid
+foreground selection is expected to remain pending.
+
+```sh
+python apps/mao/verify_web_selection.py path/to/mao-crossdesk-host.exe
+```
+
 For a standalone MinGW build, use the existing nlohmann_json 3.11.3 header under the include directory and run from the repository root.
 
 ```sh
@@ -96,7 +105,7 @@ path only and does not represent a public S3/COS upload.
 
 Only use this build as a child of a trusted, user-authorized parent. It trusts the inherited pipes. It cannot authenticate an arbitrary parent, obtain OS privileges, switch the authorized target or manage enrollment. The parent must keep a visible sharing indicator and a local revoke action. No credentials are required by the child.
 
-Exchange one JSON object per line. Bind once with protocol `mao.crossdesk.local/1`, an opaque session identifier, a target reference, and allowed writer roles. The release build rejects a handle supplied by the caller. MAO Web can pass `selection: "web"` on bind. The host then returns `mode: "selection_pending"` and accepts one `select` command. The user focuses the intended application in the normal Windows desktop and confirms in MAO Web. The host reads the foreground window inside its own process, validates visibility, title, process, UI thread and creation time, and never sends an HWND or window inventory through the parent pipe. Ctrl+Shift+F12 remains the local emergency stop. Only the separate MAO_TEST_WINDOW test binary accepts the fixture identity containing its handle, PID and decimal process creation time. Never package the test binary for distribution. Each subsequent request carries session, target and epoch. After successful selection the mode is watch. Capture returns client pixels in top-down BGRX32 and a frame number. The parent must check that the target is compatible with PrintWindow. Blank or stale pixels cannot attest to application state.
+Exchange one JSON object per line. Bind once with protocol `mao.crossdesk.local/1`, an opaque session identifier, a target reference, and allowed writer roles. The release build rejects a handle supplied by the caller. MAO Web can pass `selection: "web"` on bind. The host then returns `mode: "selection_pending"`. The first `select` command arms Ctrl+Shift+F10 and returns `selectionPending: true` with `selectionArmed: true`. The user switches to the intended application and presses Ctrl+Shift+F10. The host reads the foreground window inside its own process, validates visibility, title, process, UI thread and creation time, and keeps retryable failures in the pending state. A second `select` command completes the selection and returns `mode: "watch"`. The parent never supplies an HWND or receives a window inventory. Ctrl+Shift+F12 remains the local emergency stop. Only the separate MAO_TEST_WINDOW test binary accepts the fixture identity containing its handle, PID and decimal process creation time. Never package the test binary for distribution. Each subsequent request carries session, target and epoch. Capture returns client pixels in top-down BGRX32 and a frame number. The parent must check that the target is compatible with PrintWindow. Blank or stale pixels cannot attest to application state.
 
 The bind object may include an optional `applications` object for the host-side
 application MCP broker. Each key is a registered application identifier and
