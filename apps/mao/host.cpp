@@ -451,10 +451,18 @@ static int Run() {
               reply["status"] = "dispatched";
             } else if (op == "application.catalog") {
               Require(!session.active(), "application_control_busy");
-              reply.update(applications.Catalog(msg));
+              guard.unlock();
+              try { reply.update(applications.Catalog(msg)); }
+              catch (...) { guard.lock(); throw; }
+              guard.lock();
+              session.Check(msg);
             } else if (op == "application.call") {
               Require(!session.active(), "application_control_busy");
-              reply.update(applications.Call(msg));
+              guard.unlock();
+              try { reply.update(applications.Call(msg)); }
+              catch (...) { guard.lock(); throw; }
+              guard.lock();
+              session.Check(msg);
             } else throw std::runtime_error("unsupported_operation");
           }
           reply["ok"] = true;
@@ -555,10 +563,18 @@ static int Run() {
               reply["status"] = "dispatched";
             } else if (op == "application.catalog") {
               Require(!session.active(), "application_control_busy");
-              reply.update(applications.Catalog(msg));
+              guard.unlock();
+              try { reply.update(applications.Catalog(msg)); }
+              catch (...) { guard.lock(); throw; }
+              guard.lock();
+              session.Check(msg);
             } else if (op == "application.call") {
               Require(!session.active(), "application_control_busy");
-              reply.update(applications.Call(msg));
+              guard.unlock();
+              try { reply.update(applications.Call(msg)); }
+              catch (...) { guard.lock(); throw; }
+              guard.lock();
+              session.Check(msg);
             } else if (op == "enable_checkbox") {
               throw std::runtime_error("UNSUPPORTED_OPERATION");
             } else {

@@ -149,9 +149,8 @@ class Window {
     if (rendered) {
       DWORD length = 0;
       const auto bytes = static_cast<const BYTE*>(pixels);
-      rendered = std::any_of(bytes, bytes + w * h * 4, [](BYTE value) { return value != 0; });
       constexpr DWORD flags = CRYPT_STRING_BASE64 | CRYPT_STRING_NOCRLF;
-      rendered = rendered && CryptBinaryToStringA(bytes, w * h * 4, flags, nullptr, &length);
+      rendered = CryptBinaryToStringA(bytes, w * h * 4, flags, nullptr, &length);
       if (rendered) {
         encoded.resize(length);
         rendered = CryptBinaryToStringA(bytes, w * h * 4, flags, encoded.data(), &length);
