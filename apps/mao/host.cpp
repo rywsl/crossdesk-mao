@@ -8,6 +8,7 @@
 #include <iostream>
 #include <map>
 #include <mutex>
+#include <set>
 #include <thread>
 #include <atomic>
 #ifndef _WIN32
@@ -288,22 +289,27 @@ static int Run() {
   wchar_t name[128]{};
   GetClassNameW(reinterpret_cast<HWND>(Number(test, "hwnd")), name, 128);
   Require(std::wstring(name) == L"MaoTestWindow", "test_window_required");
-  Window window(test);
+  Window test_window(test);
 #else
   Require(!config.contains("window"), "local_selection_required");
-  Window window(ChooseWindow(config.value("agent", false)));
+  const bool web_selection = config.value("selection", "") == "web";
+  std::unique_ptr<Window> selected_window;
+  if (!web_selection) selected_window = std::make_unique<Window>(ChooseWindow(config.value("agent", false)));
 #endif
-  window.Size();
+#if defined(MAO_TEST_WINDOW)
+  Window* window = &test_window;
+#else
+  Window* window = selected_window.get();
+#endif
+  if (window) window->Size();
   std::mutex lock;
   std::atomic<bool> done{false};
   std::promise<bool> ready;
   auto started = ready.get_future();
   std::thread watchdog([&] {
 #ifndef MAO_TEST_WINDOW
-    std::unique_ptr<SharingIndicator> indicator;
     try {
       Require(RegisterHotKey(nullptr, 2, MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, VK_F12), "shortcut_unavailable");
-      indicator = std::make_unique<SharingIndicator>();
     } catch (...) { ready.set_value(false); return; }
 #endif
     ready.set_value(true);
@@ -314,20 +320,23 @@ static int Run() {
       MSG message;
       if (PeekMessageW(&message, nullptr, WM_HOTKEY, WM_HOTKEY, PM_REMOVE)) {
         session.Revoke();
-        window.Release();
-        indicator.reset();
+        if (window) window->Release();
         ExitProcess(0);
       }
 #endif
-      if (session.Expire(Clock::now()) && !window.Release()) session.Revoke();
-      if (!window.Current()) session.Revoke();
+      if (window && session.Expire(Clock::now()) && !window->Release()) session.Revoke();
+      if (window && !window->Current()) session.Revoke();
     }
   });
   if (!started.get()) {
     watchdog.join();
     throw std::runtime_error("emergency_stop_unavailable");
   }
-  std::cout << R"({"ok":true,"protocol":"mao.crossdesk.local/1","epoch":1,"mode":"watch","targetScope":"window","windowTargets":true})" << std::endl;
+  if (window) {
+    std::cout << R"({"ok":true,"protocol":"mao.crossdesk.local/1","epoch":1,"mode":"watch","targetScope":"window","windowTargets":true})" << std::endl;
+  } else {
+    std::cout << R"({"ok":true,"protocol":"mao.crossdesk.local/1","epoch":1,"mode":"selection_pending","targetScope":"window","windowTargets":true,"selection":"required","selectionPending":true})" << std::endl;
+  }
   try {
     Json msg;
     while (Read(msg)) {
@@ -336,47 +345,79 @@ static int Run() {
       {
         std::unique_lock<std::mutex> guard(lock);
         try {
-          if (session.Expire(Clock::now()) && !window.Release()) session.Revoke();
+          if (window && session.Expire(Clock::now()) && !window->Release()) session.Revoke();
           const auto op = msg.at("op").get<std::string>();
           if (op == "revoke") {
             session.Revoke();
             quit = true;
-            Require(window.Release(), "release_unconfirmed");
+            if (window) Require(window->Release(), "release_unconfirmed");
+          } else if (!window && op == "select") {
+#ifndef MAO_TEST_WINDOW
+            session.Check(msg);
+            Require(web_selection, "unsupported_operation");
+            try {
+              auto candidate = std::make_unique<Window>(SelectForegroundWindow());
+              candidate->Size();
+              selected_window = std::move(candidate);
+              window = selected_window.get();
+              reply["mode"] = "watch";
+              reply["targetScope"] = "window";
+              reply["windowTargets"] = true;
+              reply["selectionPending"] = false;
+            } catch (const std::runtime_error& error) {
+              // A bad foreground target is a retryable selection result. Do
+              // not tear down the private pipe or expose native diagnostics.
+              selected_window.reset();
+              window = nullptr;
+              static const std::set<std::string> safe_errors = {
+                  "cancelled", "recursive_window", "invalid_window", "unavailable",
+                  "untitled_window", "window_changed", "window_unavailable", "window_in_use",
+                  "process_changed"};
+              const std::string detail = error.what();
+              reply["mode"] = "selection_pending";
+              reply["selection"] = "required";
+              reply["selectionPending"] = true;
+              reply["selectionError"] = safe_errors.count(detail) ? detail : "selection_unavailable";
+            }
+#else
+            throw std::runtime_error("unsupported_operation");
+#endif
           } else {
             session.Check(msg);
+            Require(window != nullptr, "selection_required");
             if (op == "capture") {
               // PrintWindow can stall in an application. The watchdog must
               // still be able to drop the lease and release pressed keys.
               guard.unlock();
-              try { reply = window.Capture(config.value("agent", false) && msg.value("structure", false),
-                                           msg.value("checkboxes", false)); }
+              try { reply = window->Capture(config.value("agent", false) && msg.value("structure", false),
+                                            msg.value("checkboxes", false)); }
               catch (...) { guard.lock(); throw; }
               guard.lock();
               session.Check(msg);
               reply["frame"] = session.Captured(Clock::now());
             } else if (op == "grant") {
-              window.Size();
+              window->Size();
               session.Grant(msg, Clock::now());
             } else if (op == "pause") {
               session.Fence();
-              if (!window.Release()) { session.Revoke(); throw std::runtime_error("release_unconfirmed"); }
+              if (!window->Release()) { session.Revoke(); throw std::runtime_error("release_unconfirmed"); }
             } else if (op == "heartbeat") {
               session.Authorize(msg, Clock::now(), false);
             } else if (op == "enable_checkbox") {
               Require(msg.value("actor", "") == "agent", "control_denied");
               session.Authorize(msg, Clock::now(), true);
-              if (!window.EnableCheck(msg.at("box"))) {
+              if (!window->EnableCheck(msg.at("box"))) {
                 session.Revoke();
-                window.Release();
+                window->Release();
                 throw std::runtime_error("effect_unknown");
               }
               reply["status"] = "checked";
             } else if (op == "input") {
               auto action = Decode(msg.at("packet"));
               session.Authorize(msg, Clock::now(), true);
-              if (!window.Input(action)) {
+              if (!window->Input(action)) {
                 session.Revoke();
-                window.Release();
+                window->Release();
                 throw std::runtime_error("effect_unknown");
               }
               reply["status"] = "dispatched";
@@ -402,7 +443,7 @@ static int Run() {
   } catch (...) { /* Malformed input or peer loss must still release pressed keys. */ }
   done = true;
   watchdog.join();
-  return window.Release() ? 0 : 2;
+  return !window || window->Release() ? 0 : 2;
 }
 #endif
 

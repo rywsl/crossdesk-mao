@@ -11,6 +11,33 @@ inline std::wstring Title(HWND hwnd) {
   return label;
 }
 
+// Validate a window selected by the local user. The HWND never leaves the
+// host process. The parent receives only the normal CrossDesk bind result.
+inline Json ValidateWindow(HWND selected) {
+  Require(selected && selected != GetShellWindow() && selected != GetDesktopWindow() &&
+          IsWindowVisible(selected) && !IsIconic(selected), "cancelled");
+  const auto title = Title(selected);
+  Require(title.find(L"MAO ·") == std::wstring::npos, "recursive_window");
+  DWORD pid{};
+  GetWindowThreadProcessId(selected, &pid);
+  Require(pid && pid != GetCurrentProcessId(), "invalid_window");
+  auto process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+  Require(process != nullptr, "unavailable");
+  FILETIME created{}, exited{}, kernel{}, user{};
+  bool valid = GetProcessTimes(process, &created, &exited, &kernel, &user);
+  CloseHandle(process);
+  Require(valid, "unavailable");
+  return {{"hwnd", reinterpret_cast<std::uintptr_t>(selected)}, {"pid", pid},
+          {"created", std::to_string((std::uint64_t(created.dwHighDateTime) << 32) | created.dwLowDateTime)}};
+}
+
+// Headless selection used by the MAO Web workbench. The user focuses the
+// intended application before clicking the Web confirmation button. Host
+// performs the final foreground-window and process checks locally.
+inline Json SelectForegroundWindow() {
+  return ValidateWindow(GetForegroundWindow());
+}
+
 // Select on the interactive desktop itself. The IPC peer never receives a
 // window inventory and cannot choose a native target by handle.
 inline Json ChooseWindow(bool agent) {
@@ -33,19 +60,8 @@ inline Json ChooseWindow(bool agent) {
     Sleep(25);
   }
   UnregisterHotKey(nullptr, 1);
-  Require(selected && selected != GetShellWindow() && selected != GetDesktopWindow() &&
-          IsWindowVisible(selected) && !IsIconic(selected), "cancelled");
+  auto binding = ValidateWindow(selected);
   const auto title = Title(selected);
-  Require(title.find(L"MAO ·") == std::wstring::npos, "recursive_window");
-  DWORD pid{};
-  GetWindowThreadProcessId(selected, &pid);
-  Require(pid && pid != GetCurrentProcessId(), "invalid_window");
-  auto process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
-  Require(process != nullptr, "unavailable");
-  FILETIME created{}, exited{}, kernel{}, user{};
-  bool valid = GetProcessTimes(process, &created, &exited, &kernel, &user);
-  CloseHandle(process);
-  Require(valid, "unavailable");
   auto question = L"共享此窗口？\n\n" + title +
     (agent ? L"\n\n获授权的 Agent 和管理员可以查看和操作这个窗口。" :
              L"\n\n管理员可以查看这个窗口，接管后可操作。") +
@@ -53,8 +69,7 @@ inline Json ChooseWindow(bool agent) {
   Require(MessageBoxW(nullptr, question.c_str(), L"MAO · 确认共享",
         MB_YESNO | MB_DEFBUTTON2 | MB_TOPMOST | MB_ICONQUESTION) == IDYES, "cancelled");
   Require(IsWindow(selected) && title == Title(selected), "window_changed");
-  return {{"hwnd", reinterpret_cast<std::uintptr_t>(selected)}, {"pid", pid},
-          {"created", std::to_string((std::uint64_t(created.dwHighDateTime) << 32) | created.dwLowDateTime)}};
+  return binding;
 }
 
 class SharingIndicator {
