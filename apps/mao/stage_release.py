@@ -38,6 +38,8 @@ SOURCES = [
     "apps/desktop/src/platform/windows/virtual_display/virtual_display_provisioner.cpp",
     "apps/desktop/src/platform/windows/virtual_display/vdd_display.h",
     "apps/desktop/src/platform/windows/virtual_display/vdd_display.cpp",
+    "apps/desktop/src/platform/windows/virtual_display/vdd_owner.h",
+    "apps/desktop/src/platform/windows/virtual_display/vdd_owner.cpp",
     "apps/desktop/src/platform/windows/virtual_display/virtual_display_policy.h",
     "libs/wire/src/remote_action.cpp",
     *["libs/wire/include/" + name + ".h" for name in [

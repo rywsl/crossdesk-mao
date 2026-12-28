@@ -3,6 +3,7 @@
 #include "session.h"
 #if defined(_WIN32)
 #include "display_desktop.h"
+#include "../desktop/src/platform/windows/virtual_display/vdd_owner.h"
 #else
 #include "posix_desktop.h"
 #endif
@@ -263,5 +264,18 @@ MAO_CROSSDESK_API void mao_crossdesk_free_response(const char* response) {
 MAO_CROSSDESK_API void mao_crossdesk_destroy(mao_crossdesk_handle handle) {
   delete static_cast<Core*>(handle);
 }
+
+#if defined(_WIN32)
+// rundll32.exe invokes this entrypoint in an elevated process. The command
+// line is deliberately narrow so the elevated broker can only serve the
+// unelevated MAO process that requested the lease.
+MAO_CROSSDESK_API void CALLBACK CrossDeskVddOwner(HWND, HINSTANCE, LPSTR command,
+                                                  int) {
+  DWORD owner = 0;
+  bool privacy = false;
+  if (!crossdesk::ParseVddOwnerCommand(command, &owner, &privacy)) return;
+  crossdesk::RunVddBroker(nullptr, privacy, owner);
+}
+#endif
 
 }  // extern "C"

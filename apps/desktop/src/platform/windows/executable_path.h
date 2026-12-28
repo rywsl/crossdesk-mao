@@ -53,19 +53,6 @@ inline std::filesystem::path SiblingExecutablePathFromAddress(
   return module.parent_path() / name;
 }
 
-// Prefer a file beside the addressed module, then use a named runtime
-// subdirectory. If neither file exists, return the fallback path so callers
-// can preserve their normal error handling and diagnostics.
-inline std::filesystem::path SiblingExecutablePathWithFallbackFromAddress(
-    const void* address, const wchar_t* name, const wchar_t* fallback_directory) {
-  const auto sibling = SiblingExecutablePathFromAddress(address, name);
-  if (sibling.empty()) return {};
-  std::error_code error;
-  if (std::filesystem::is_regular_file(sibling, error)) return sibling;
-  if (!fallback_directory || !*fallback_directory) return sibling;
-  return sibling.parent_path() / fallback_directory / name;
-}
-
 }  // namespace crossdesk::platform
 
 #endif

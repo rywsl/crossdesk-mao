@@ -29,11 +29,7 @@ int main() {
   const auto own_module = crossdesk::platform::ModulePathFromAddress(
       reinterpret_cast<const void*>(&main));
   const auto own_sibling = crossdesk::platform::SiblingExecutablePathFromAddress(
-      reinterpret_cast<const void*>(&main), L"crossdesk_session_helper.exe");
-  const auto fallback =
-      crossdesk::platform::SiblingExecutablePathWithFallbackFromAddress(
-          reinterpret_cast<const void*>(&main),
-          L"crossdesk_mao_path_test_missing.exe", L"runtime");
+      reinterpret_cast<const void*>(&main), L"mao-test-sibling.dll");
   const auto kernel = GetModuleHandleW(L"kernel32.dll");
   const auto kernel_address = kernel
                                   ? GetProcAddress(kernel, "GetModuleHandleExW")
@@ -50,12 +46,8 @@ int main() {
   ok &= Expect(!own_module.empty(), "module path from address is available");
   ok &= Expect(own_module == process,
                "module path from an address matches the test module");
-  ok &= Expect(own_sibling == own_module.parent_path() /
-                                L"crossdesk_session_helper.exe",
+  ok &= Expect(own_sibling == own_module.parent_path() / L"mao-test-sibling.dll",
                "sibling path is relative to the addressed module");
-  ok &= Expect(fallback == own_module.parent_path() / L"runtime" /
-                                     L"crossdesk_mao_path_test_missing.exe",
-               "missing sibling falls back to the runtime directory");
   ok &= Expect(kernel_address != nullptr,
                "kernel32 exposes an address for the module regression check");
   ok &= Expect(!addressed_module.empty(),
@@ -63,7 +55,7 @@ int main() {
   ok &= Expect(addressed_module != process,
                "module-relative resolution does not fall back to the process");
   ok &= Expect(addressed_sibling == addressed_module.parent_path() /
-                                     L"crossdesk_session_helper.exe",
+                                     L"mao-test-sibling.dll",
                "system module sibling path uses the addressed module");
   ok &= Expect(crossdesk::platform::ModulePathFromAddress(nullptr).empty(),
                "null module address is rejected");

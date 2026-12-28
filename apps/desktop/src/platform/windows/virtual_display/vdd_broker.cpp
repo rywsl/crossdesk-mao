@@ -16,6 +16,7 @@
 #include "../executable_path.h"
 #include "../service/named_pipe_deadline.h"
 #include "rd_log.h"
+#include "vdd_owner.h"
 
 namespace crossdesk {
 namespace {
@@ -152,19 +153,31 @@ bool LaunchOwner(bool privacy, Handle& child, std::string* error) {
     *error = "vdd_elevation_declined";
     return false;
   }
-  const auto helper = platform::SiblingExecutablePathWithFallbackFromAddress(
-      reinterpret_cast<const void*>(&RunVddBroker),
-      L"crossdesk_session_helper.exe", L"runtime");
-  const auto args = L"--vdd-owner " + std::to_wstring(GetCurrentProcessId()) +
-                    (privacy ? L" privacy" : L" headless");
+  const auto module = platform::ModulePathFromAddress(
+      reinterpret_cast<const void*>(&RunVddBroker));
+  if (module.empty() || _wcsicmp(module.extension().c_str(), L".dll") != 0) {
+    *error = "vdd_owner_module_required";
+    denied_until.store(GetTickCount64() + 60000);
+    return false;
+  }
+  const auto rundll32 = SystemRundll32Path();
+  const auto parameters = BuildVddOwnerRundll32Parameters(
+      module, GetCurrentProcessId(), privacy);
   SHELLEXECUTEINFOW info{sizeof(info)};
   info.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
   info.lpVerb = L"runas";
-  info.lpFile = helper.c_str();
-  info.lpParameters = args.c_str();
+  info.lpFile = rundll32.c_str();
+  info.lpParameters = parameters.c_str();
   info.nShow = SW_HIDE;
-  if (helper.empty() || !ShellExecuteExW(&info) || !info.hProcess) {
-    *error = "vdd_elevation_failed:" + std::to_string(GetLastError());
+  if (rundll32.empty() || parameters.empty()) {
+    *error = "vdd_owner_command_unavailable";
+    denied_until.store(GetTickCount64() + 60000);
+    return false;
+  }
+  if (!ShellExecuteExW(&info) || !info.hProcess) {
+    const DWORD code = GetLastError();
+    *error = "vdd_elevation_failed:" +
+             std::to_string(code ? code : ERROR_FUNCTION_FAILED);
     denied_until.store(GetTickCount64() + 60000);
     return false;
   }
@@ -232,7 +245,7 @@ bool VddDisplay::AcquireRemote(const VirtualDisplaySettings& settings, bool priv
       }
     }
     // A portable copy can find another installation's machine-wide pipe.
-    // That service rejects this client. Use our elevated helper instead.
+    // That service rejects this client. Use this DLL's elevated owner instead.
     if (pipe.value != INVALID_HANDLE_VALUE && !MatchingService(pipe.value))
       CloseHandle(std::exchange(pipe.value, INVALID_HANDLE_VALUE));
   }

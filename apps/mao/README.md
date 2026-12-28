@@ -18,8 +18,9 @@ credentials are configured. An unsigned candidate remains explicitly marked
 Windows library packages also include the complete signed VDD payload under
 `runtime/vdd/x64` and `runtime/vdd/ARM64`, including the INF, catalog, UMDF
 binary and license. MAO loads `mao-crossdesk.dll` as the primary entry point
-and keeps these files beside the DLL when enabling Windows virtual-display
-capability.
+and resolves these files beside the DLL or under its `runtime` directory when
+enabling Windows virtual-display capability. Elevation uses the DLL's `CrossDeskVddOwner` entrypoint through
+the system `rundll32.exe`, so the package has no session-helper executable.
 
 The C ABI is intentionally small. `mao_crossdesk_create` accepts a trusted JSON
 bind object, `mao_crossdesk_request` accepts one bounded JSON operation, and

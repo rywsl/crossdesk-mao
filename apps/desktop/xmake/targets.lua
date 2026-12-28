@@ -266,6 +266,13 @@ function setup_targets()
             add_includedirs("apps/desktop/src")
             add_files("apps/desktop/tests/windows_module_relative_path_test.cpp")
 
+        target("windows_vdd_owner_test")
+            set_kind("binary")
+            set_default(false)
+            add_includedirs("apps/desktop/src")
+            add_files("apps/desktop/tests/windows_vdd_owner_test.cpp",
+                "apps/desktop/src/platform/windows/virtual_display/vdd_owner.cpp")
+
         target("windows_keyboard_capturer_test")
             set_kind("binary")
             set_default(false)
@@ -421,7 +428,8 @@ function setup_targets()
             add_includedirs("apps/desktop/src/common", "libs/wire/include")
             add_files("apps/desktop/src/platform/windows/virtual_display/vdd_display.cpp",
                 "apps/desktop/src/platform/windows/virtual_display/vdd_broker.cpp",
-                "apps/desktop/src/platform/windows/virtual_display/vdd_driver.cpp")
+                "apps/desktop/src/platform/windows/virtual_display/vdd_driver.cpp",
+                "apps/desktop/src/platform/windows/virtual_display/vdd_owner.cpp")
             add_syslinks("User32", "Gdi32", "Advapi32", "Shell32", "Setupapi", "Swdevice", "Cfgmgr32", "Bcrypt",
                 {public = true})
 
