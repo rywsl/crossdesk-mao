@@ -86,6 +86,13 @@ class DisplayTopologyRefreshTest(unittest.TestCase):
         )
         self.assertIn("RestorePhysicalMouseIsolation();", configure)
 
+    def test_display_switch_releases_physical_and_synthetic_buttons(self):
+        display = (ROOT / "apps/mao/display_desktop.cpp").read_text(encoding="utf8")
+        select = display[display.index("bool WindowsDesktop::Select") :]
+        restore = display[display.index("void WindowsDesktop::RestoreDisplay") :]
+        self.assertIn("mouse_->ReleasePressedButtons() != kAllMouseButtons", select)
+        self.assertIn("mouse_->ReleasePressedButtons() != kAllMouseButtons", restore)
+
 
 if __name__ == "__main__":
     unittest.main()

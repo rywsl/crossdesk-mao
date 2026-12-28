@@ -273,6 +273,9 @@ bool WindowsDesktop::Select(const std::string& key) {
                                   [&](const auto& item) { return item.key == key; });
   if (found == displays_.end()) throw std::runtime_error("DISPLAY_NOT_FOUND");
   const auto index = static_cast<int>(std::distance(displays_.begin(), found));
+  if (display_index_ != index && mouse_ &&
+      mouse_->ReleasePressedButtons() != kAllMouseButtons)
+    throw std::runtime_error("UI_AUTOMATION_UNAVAILABLE");
   if (capturer_->SwitchTo(index) != 0) throw std::runtime_error("DISPLAY_UNAVAILABLE");
   display_index_ = index;
   {
@@ -286,6 +289,9 @@ bool WindowsDesktop::Select(const std::string& key) {
 }
 
 void WindowsDesktop::RestoreDisplay(int index) {
+  if (display_index_ != index && mouse_ &&
+      mouse_->ReleasePressedButtons() != kAllMouseButtons)
+    throw std::runtime_error("UI_AUTOMATION_UNAVAILABLE");
   if (index >= 0) {
     if (capturer_->SwitchTo(index) != 0)
       throw std::runtime_error("DISPLAY_UNAVAILABLE");
