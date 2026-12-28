@@ -55,6 +55,23 @@ struct Core {
     if (session_.revoked()) return ErrorObject("session_revoked");
     if (session_.Expire(Clock::now())) Release();
     const auto op = request.value("op", "");
+    // Mirror the pipe adapter handshake for FFI callers. Native handles stay
+    // private to this instance and desktop initialization remains lazy until
+    // this request is made.
+    if (op == "bind") {
+      EnsureDesktop();
+#if defined(_WIN32)
+      desktop_->RefreshDisplays();
+      return Base({{"protocol", "mao.crossdesk.local/1"}, {"mode", "display_inventory"},
+                   {"targetScope", "display"}, {"windowTargets", false},
+                   {"displayRevision", desktop_->revision()},
+                   {"displays", Inventory(*desktop_)}});
+#else
+      return Base({{"protocol", "mao.crossdesk.local/1"}, {"mode", "watch"},
+                   {"targetScope", "display"}, {"windowTargets", false},
+                   {"displayRevision", "display-rev-0"}});
+#endif
+    }
     if (op == "revoke") {
       session_.Revoke();
       Release();
