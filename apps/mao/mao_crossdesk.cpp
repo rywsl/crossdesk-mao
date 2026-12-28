@@ -1,0 +1,239 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "mao_crossdesk.h"
+#include "session.h"
+#if defined(_WIN32)
+#include "display_desktop.h"
+#else
+#include "posix_desktop.h"
+#endif
+
+#include <nlohmann/json.hpp>
+#include <algorithm>
+#include <cstdlib>
+#include <cstring>
+#include <memory>
+#include <mutex>
+#include <new>
+#include <stdexcept>
+#include <string>
+
+namespace {
+using crossdesk::mao::Json;
+using crossdesk::mao::Session;
+using crossdesk::mao::Clock;
+using crossdesk::mao::Decode;
+using crossdesk::mao::Require;
+
+constexpr std::size_t kMaxJsonBytes = 2 * 1024 * 1024;
+
+std::string ErrorJson(const char* error) {
+  return Json{{"ok", false}, {"error", error ? error : "invalid_request"}}.dump();
+}
+
+#if defined(_WIN32)
+Json Inventory(const crossdesk::mao::WindowsDesktop& desktop) {
+  Json displays = Json::array();
+  for (const auto& display : desktop.displays()) {
+    displays.push_back({{"key", display.key}, {"label", display.label},
+                        {"kind", display.kind}, {"primary", display.primary},
+                        {"left", display.left}, {"top", display.top},
+                        {"width", display.width}, {"height", display.height}});
+  }
+  return displays;
+}
+#endif
+
+struct Core {
+  explicit Core(Json bind) : bind_(std::move(bind)), session_(bind_) {
+    Require(bind_.value("targetScope", "display") == "display", "display_scope_required");
+    Require(!bind_.contains("window") && !bind_.contains("selection"),
+            "display_selection_unsupported");
+  }
+
+  Json Request(const Json& request) {
+    std::lock_guard<std::mutex> guard(lock_);
+    if (session_.revoked()) return ErrorObject("session_revoked");
+    if (session_.Expire(Clock::now())) Release();
+    const auto op = request.value("op", "");
+    if (op == "revoke") {
+      session_.Revoke();
+      Release();
+      return Base({{"released", true}});
+    }
+    session_.Check(request);
+    if (op == "list_displays" || op == "displays") {
+      EnsureDesktop();
+#if defined(_WIN32)
+      desktop_->RefreshDisplays();
+      return Base({{"mode", desktop_->HasSelection() ? "watch" : "display_inventory"},
+                   {"targetScope", "display"}, {"windowTargets", false},
+                   {"displayRevision", desktop_->revision()},
+                   {"displays", Inventory(*desktop_)}});
+#else
+      return Base({{"mode", "watch"}, {"targetScope", "display"},
+                   {"windowTargets", false}, {"displayRevision", "display-rev-0"},
+                   {"displays", Json::array({{{"key", "display-0"}, {"label", "Display 1"},
+                                                {"kind", "physical"}, {"primary", true}}})}});
+#endif
+    }
+#if defined(_WIN32)
+    if (op == "preview_display") {
+      EnsureDesktop();
+      Require(request.contains("displayKey") && request.at("displayKey").is_string(),
+              "display_key_required");
+      if (request.contains("displayRevision"))
+        Require(request.at("displayRevision") == desktop_->revision(), "display_revision_stale");
+      Require(!session_.active(), "preview_control_busy");
+      auto reply = desktop_->Preview(request.at("displayKey").get<std::string>());
+      reply["mode"] = "display_preview";
+      reply["targetScope"] = "display";
+      reply["windowTargets"] = false;
+      reply["displayKey"] = request.at("displayKey");
+      reply["displayRevision"] = desktop_->revision();
+      reply["readonly"] = true;
+      return Base(reply);
+    }
+    if (op == "select_display" || op == "attach_display" || op == "select") {
+      EnsureDesktop();
+      Require(request.contains("displayKey") && request.at("displayKey").is_string(),
+              "display_key_required");
+      if (request.contains("displayRevision"))
+        Require(request.at("displayRevision") == desktop_->revision(), "display_revision_stale");
+      desktop_->Select(request.at("displayKey").get<std::string>());
+      return Base({{"mode", "watch"}, {"targetScope", "display"}, {"windowTargets", false},
+                   {"displayKey", request.at("displayKey")},
+                   {"displayRevision", desktop_->revision()}});
+    }
+#endif
+    EnsureDesktop();
+#if defined(_WIN32)
+    Require(desktop_->HasSelection(), "display_selection_required");
+#else
+    // POSIX binds to the display index supplied at creation time.
+#endif
+    if (op == "capture") {
+      auto reply = Capture();
+      reply["frame"] = session_.Captured(Clock::now());
+      return Base(reply);
+    }
+    if (op == "grant") {
+      session_.Grant(request, Clock::now());
+      return Base(Json::object());
+    }
+    if (op == "pause") {
+      session_.Fence();
+      Release();
+      return Base(Json::object());
+    }
+    if (op == "heartbeat") {
+      session_.Authorize(request, Clock::now(), false);
+      return Base(Json::object());
+    }
+    if (op == "input") {
+      auto action = Decode(request.at("packet"));
+      session_.Authorize(request, Clock::now(), true);
+      if (!Input(action)) {
+        session_.Revoke();
+        Release();
+        throw std::runtime_error("effect_unknown");
+      }
+      return Base({{"status", "dispatched"}});
+    }
+    throw std::runtime_error("unsupported_operation");
+  }
+
+ private:
+  Json ErrorObject(const char* error) const {
+    return Base({{"ok", false}, {"error", error}});
+  }
+
+  Json Base(Json reply) const {
+    reply["epoch"] = session_.epoch();
+    reply["writer"] = session_.writer();
+    if (!reply.contains("ok")) reply["ok"] = true;
+    return reply;
+  }
+
+  void EnsureDesktop() {
+    if (desktop_) return;
+#if defined(_WIN32)
+    desktop_ = std::make_unique<crossdesk::mao::WindowsDesktop>(bind_.at("session").get<std::string>());
+#else
+    desktop_ = std::make_unique<crossdesk::mao::PosixDesktop>(bind_.value("display", 0));
+#endif
+  }
+
+  void Release() {
+    if (desktop_) desktop_->Release();
+  }
+
+  Json Capture() {
+#if defined(_WIN32)
+    return desktop_->Capture();
+#else
+    return desktop_->Capture();
+#endif
+  }
+
+  bool Input(const crossdesk::RemoteAction& action) {
+#if defined(_WIN32)
+    return desktop_->Input(action);
+#else
+    return desktop_->Input(action);
+#endif
+  }
+
+  Json bind_;
+  Session session_;
+#if defined(_WIN32)
+  std::unique_ptr<crossdesk::mao::WindowsDesktop> desktop_;
+#else
+  std::unique_ptr<crossdesk::mao::PosixDesktop> desktop_;
+#endif
+  std::mutex lock_;
+};
+
+const char* Allocate(std::string value) {
+  auto* result = new (std::nothrow) char[value.size() + 1];
+  if (!result) return nullptr;
+  std::memcpy(result, value.data(), value.size());
+  result[value.size()] = '\0';
+  return result;
+}
+}  // namespace
+
+extern "C" {
+
+MAO_CROSSDESK_API mao_crossdesk_handle mao_crossdesk_create(const char* bind_json) {
+  if (!bind_json || std::strlen(bind_json) > kMaxJsonBytes) return nullptr;
+  try {
+    auto bind = Json::parse(bind_json);
+    return new Core(std::move(bind));
+  } catch (...) {
+    return nullptr;
+  }
+}
+
+MAO_CROSSDESK_API const char* mao_crossdesk_request(mao_crossdesk_handle handle,
+                                                     const char* request_json) {
+  if (!handle || !request_json || std::strlen(request_json) > kMaxJsonBytes)
+    return Allocate(ErrorJson("invalid_request"));
+  try {
+    auto request = Json::parse(request_json);
+    return Allocate(static_cast<Core*>(handle)->Request(request).dump());
+  } catch (const std::runtime_error& error) {
+    return Allocate(ErrorJson(error.what()));
+  } catch (...) {
+    return Allocate(ErrorJson("invalid_request"));
+  }
+}
+
+MAO_CROSSDESK_API void mao_crossdesk_free_response(const char* response) {
+  delete[] response;
+}
+
+MAO_CROSSDESK_API void mao_crossdesk_destroy(mao_crossdesk_handle handle) {
+  delete static_cast<Core*>(handle);
+}
+
+}  // extern "C"

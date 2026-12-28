@@ -1,6 +1,6 @@
-"""Stage a CrossDesk host candidate and exact signing bytes.
+"""Stage a CrossDesk MAO library candidate and exact signing bytes.
 
-This tool stages only. It never signs or uploads. A matching host can be built
+This tool stages only. It never signs or uploads. A matching dynamic library can be built
 locally on Windows, macOS or Linux, or a prebuilt host can be supplied with
 ``--binary`` from an xmake/CI build. Every platform emits the same manifest,
 source-and-notices archive, digest and offline ``--self-test`` receipt.
@@ -32,6 +32,7 @@ SOURCES = [
     "apps/mao/stage_release.py", "apps/mao/release_verify.py",
     "apps/mao/publish_release.py", "apps/mao/windows_process.py",
     "apps/mao/check_test_processes.py",
+    "include/mao_crossdesk.h", "apps/mao/mao_crossdesk.cpp",
     "libs/wire/src/remote_action.cpp",
     *["libs/wire/include/" + name + ".h" for name in [
         "display_resolution", "display_resolution_preferences", "remote_action",
@@ -74,8 +75,11 @@ def current_arch():
     return "arm64" if host_info.machine().lower() in {"aarch64", "arm64"} else "x64"
 
 
-def artifact_name(platform_name):
-    return "mao-crossdesk-host.exe" if platform_name == "win32" else "mao-crossdesk-host"
+def artifact_name(platform_name, kind="library"):
+    if kind == "host":
+        return "mao-crossdesk-host.exe" if platform_name == "win32" else "mao-crossdesk-host"
+    return {"win32": "mao-crossdesk.dll", "darwin": "mao-crossdesk.dylib",
+            "linux": "libmao-crossdesk.so"}[platform_name]
 
 
 def dependency_receipt(binary, platform_name):
@@ -99,15 +103,16 @@ def xmake_platform(platform_name):
     return {"win32": "windows", "darwin": "macosx", "linux": "linux"}[platform_name]
 
 
-def build_native_host(platform_name, arch):
-    """Build the host with the repository's native xmake target."""
+def build_native_host(platform_name, arch, kind="library"):
+    """Build the MAO library or development host with the repository's native xmake target."""
     xmake = shutil.which("xmake")
     require(xmake, "xmake is required for native macOS/Linux staging")
     started = time.time()
     run(xmake, "f", "-y", "-m", "release", f"-p", xmake_platform(platform_name), f"-a", arch,
         "--CROSSDESK_BUILD_DESKTOP=n", "--CROSSDESK_BUILD_CLI=n", "--CROSSDESK_BUILD_MAO=y")
-    run(xmake, "build", "mao-crossdesk-host")
-    expected = artifact_name(platform_name)
+    target = "mao-crossdesk-library" if kind == "library" else "mao-crossdesk-host"
+    run(xmake, "build", target)
+    expected = artifact_name(platform_name, kind)
     candidates = sorted((item for item in (ROOT / "build").rglob(expected)
                          if item.stat().st_mtime >= started),
                         key=lambda item: item.stat().st_mtime, reverse=True)
@@ -152,12 +157,15 @@ def main():
     parser.add_argument("--fallback")
     parser.add_argument("--platform", choices=["win32", "darwin", "linux"])
     parser.add_argument("--arch", choices=["x64", "arm64", "ia32"])
-    parser.add_argument("--download-url", help="final HTTPS URL for the staged host object")
+    parser.add_argument("--artifact-kind", choices=["library", "host"], default="library",
+                        help="release artifact kind; host is retained for development compatibility")
+    parser.add_argument("--download-url", help="final HTTPS URL for the staged MAO object")
     parser.add_argument("--publication-provider", choices=["s3", "cos", "https"], default="https",
                         help="publication target recorded in publication.json")
     parser.add_argument("--binary", type=Path,
                         help="prebuilt host from a matching xmake/CI build")
     args = parser.parse_args()
+    artifact_kind = args.artifact_kind
     platform_name = args.platform or current_platform()
     arch = args.arch or current_arch()
     require(platform_name != "darwin" or arch != "ia32", "macOS does not support ia32 host staging")
@@ -183,10 +191,11 @@ def main():
     if supplied is None:
         require(platform_name == current_platform(), "Cross-platform staging requires --binary from the target host")
         if shutil.which("xmake"):
-            supplied, builder = build_native_host(platform_name, arch)
+            supplied, builder = build_native_host(platform_name, arch, artifact_kind)
             build_mode = "xmake-native"
         else:
-            require(platform_name == "win32", "xmake is required for native macOS/Linux staging")
+            require(artifact_kind == "host" and platform_name == "win32",
+                    "xmake is required for native library and non-Windows staging")
             compiler = Path(shutil.which("g++") or "").resolve(strict=True)
             require(run(compiler, "-dumpmachine") == "x86_64-w64-mingw32", "Use x64 MinGW")
             build_mode = "local-mingw"
@@ -198,7 +207,7 @@ def main():
         stage = Path(tmp)
         source = stage / "source-and-notices"
         copy_source(ROOT, source)
-        target = stage / f"host/{platform_name}-{arch}/{artifact_name(platform_name)}"
+        target = stage / f"{artifact_kind}/{platform_name}-{arch}/{artifact_name(platform_name, artifact_kind)}"
         target.parent.mkdir(parents=True)
         if supplied:
             shutil.copyfile(supplied, target)
@@ -207,9 +216,14 @@ def main():
                      "-Ibuild/mao/include", "-Ilibs/wire/include", "apps/mao/host.cpp",
                      "libs/wire/src/remote_action.cpp", "-lcrypt32", "-lgdi32", "-luser32", "-lshell32"]
             run(compiler, *flags, "-o", target, cwd=source)
-        preflight = json.loads(run(target, "--self-test"))
-        require(preflight == {"component": "host", "protocol": PROTOCOL, "probe": 1, "input": False},
-                "Self-test failed")
+        if artifact_kind == "host":
+            preflight = json.loads(run(target, "--self-test"))
+            require(preflight == {"component": "host", "protocol": PROTOCOL, "probe": 1, "input": False},
+                    "Self-test failed")
+        else:
+            # A shared library cannot be executed as a process. The native smoke
+            # test is run by CI and recorded in the build receipt when available.
+            preflight = {"component": "library", "abi": "mao-crossdesk/1", "status": "not-run"}
         dependencies = dependency_receipt(target, platform_name)
         tool_version = None
         if compiler:
@@ -221,9 +235,11 @@ def main():
                     "dependencies": dependencies, "headerDigest": digest(source / JSON_HEADER)
                     if (source / JSON_HEADER).is_file() else None, "preflight": preflight}
         (source / "build.json").write_text(json.dumps(receipts, indent=2), encoding="utf8")
-        manifest = {"component": "host", "platform": platform_name, "arch": arch, "version": args.version,
+        manifest = {"component": artifact_kind, "platform": platform_name, "arch": arch, "version": args.version,
                     "source": commit, "protocol": PROTOCOL, "size": target.stat().st_size,
                     "digest": digest(target), "channel": channel}
+        if artifact_kind == "library":
+            manifest["abi"] = "mao-crossdesk/1"
         (stage / "manifest.unsigned.json").write_bytes(
             json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode())
         with zipfile.ZipFile(stage / "source-and-notices.zip", "x", zipfile.ZIP_DEFLATED) as archive:

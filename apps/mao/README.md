@@ -1,4 +1,24 @@
-# MAO local display host
+# MAO local display library
+
+The production integration artifact is a dynamic library loaded by MAO or MCU.
+The JSON-lines executable remains a development and acceptance adapter only.
+
+| Platform | Library |
+| --- | --- |
+| Windows | `mao-crossdesk.dll` plus `mao-crossdesk.lib` |
+| macOS | `mao-crossdesk.dylib` |
+| Linux | `libmao-crossdesk.so` |
+
+The library release includes `include/mao_crossdesk.h`, a release manifest and
+`SHA256SUMS`. GitHub Actions emits build-provenance attestations. Windows
+Authenticode and macOS Developer ID signing run only when the repository
+credentials are configured. An unsigned candidate remains explicitly marked
+`unsigned` and is not a production-ready release.
+
+The C ABI is intentionally small. `mao_crossdesk_create` accepts a trusted JSON
+bind object, `mao_crossdesk_request` accepts one bounded JSON operation, and
+`mao_crossdesk_free_response` plus `mao_crossdesk_destroy` release library-owned
+memory. The ABI never exposes HWND, PID, process titles or window selection.
 
 Build the MAO component separately from the desktop GUI. The target links the fork's existing CrossDesk wire implementation. It does not require Slint, a public directory, a listener or a saved profile. Windows, macOS and Linux use the existing CrossDesk screen-capture and input backends through a GUI-free host adapter. The MAO host exposes display-scoped capabilities. It never selects or authorizes an application window.
 

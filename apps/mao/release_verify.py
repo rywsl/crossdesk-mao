@@ -1,4 +1,4 @@
-"""Verify a staged MAO CrossDesk host release without signing or uploading it."""
+"""Verify a staged MAO CrossDesk library or development host release."""
 from __future__ import annotations
 
 import argparse
@@ -69,10 +69,12 @@ def verify(root: Path) -> dict:
     manifest = json.loads(manifest_path.read_text(encoding="utf8"))
     publication = json.loads(publication_path.read_text(encoding="utf8"))
     required = {"component", "platform", "arch", "version", "source", "protocol", "size", "digest", "channel"}
-    if set(manifest) != required:
+    if not required.issubset(manifest) or set(manifest) - required - {"abi"}:
         fail("manifest fields are not exact")
-    if manifest["component"] != "host" or manifest["protocol"] != PROTOCOL:
+    if manifest["component"] not in {"host", "library"} or manifest["protocol"] != PROTOCOL:
         fail("manifest component or protocol is invalid")
+    if manifest["component"] == "library" and manifest.get("abi") != "mao-crossdesk/1":
+        fail("library ABI is invalid")
     channel = manifest["channel"]
     if not isinstance(channel, dict) or not isinstance(channel.get("sequence"), int) or channel["sequence"] <= 0:
         fail("manifest channel sequence is invalid")
@@ -104,15 +106,17 @@ def verify(root: Path) -> dict:
     if publication.get("manifest") != "manifest.unsigned.json" or publication.get("sourceArchive") != "source-and-notices.zip":
         fail("publication metadata points to unexpected files")
     missing = verify_publication_state(publication, provider)
-    result = subprocess.run([str(binary), "--self-test"], capture_output=True, text=True, timeout=10,
-                            **WINDOWLESS_SUBPROCESS_KWARGS)
-    if result.returncode != 0:
-        fail("host self-test failed")
-    receipt = json.loads(result.stdout)
-    if receipt != {"component": "host", "protocol": PROTOCOL, "probe": 1, "input": False}:
-        fail("host self-test receipt is invalid")
+    if manifest["component"] == "host":
+        result = subprocess.run([str(binary), "--self-test"], capture_output=True, text=True, timeout=10,
+                                **WINDOWLESS_SUBPROCESS_KWARGS)
+        if result.returncode != 0:
+            fail("host self-test failed")
+        receipt = json.loads(result.stdout)
+        if receipt != {"component": "host", "protocol": PROTOCOL, "probe": 1, "input": False}:
+            fail("host self-test receipt is invalid")
     return {"ok": True, "version": manifest["version"], "platform": manifest["platform"],
-            "arch": manifest["arch"], "digest": actual_digest, "ready": False, "missing": missing}
+            "arch": manifest["arch"], "component": manifest["component"], "digest": actual_digest,
+            "ready": False, "missing": missing}
 
 
 def main(argv: list[str] | None = None) -> int:
