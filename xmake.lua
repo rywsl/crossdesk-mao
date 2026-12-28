@@ -57,6 +57,11 @@ if build_desktop or build_mao_native then
     includes(path.join(source_dir, "apps/desktop/xmake/targets.lua"))
 
     setup_platform_settings()
+    if build_mao_native and is_plat("windows") then
+        -- The GUI-free MAO targets still compile the Windows display backend,
+        -- whose monitor labels use the wide Win32 API.
+        add_defines("UNICODE", "_UNICODE")
+    end
 end
 
 if build_mao_native then
