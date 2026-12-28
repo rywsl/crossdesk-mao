@@ -146,6 +146,21 @@ jobs:
           path: ${{ steps.package.outputs.path }}
           if-no-files-found: error
 
+      - name: Notarize macOS dynamic library bundle when Apple credentials are configured
+        if: matrix.platform == 'macos' && env.APPLE_ID != '' && env.APPLE_APP_SPECIFIC_PASSWORD != '' && env.APPLE_TEAM_ID != '' && env.MACOS_CODESIGN_IDENTITY != ''
+        shell: bash
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          OUT="${{ steps.package.outputs.path }}"
+          ditto -c -k --keepParent "$OUT/${{ matrix.library }}" "$OUT/${{ matrix.library }}.zip"
+          xcrun notarytool submit "$OUT/${{ matrix.library }}.zip" \
+            --apple-id "$APPLE_ID" --password "$APPLE_APP_SPECIFIC_PASSWORD" \
+            --team-id "$APPLE_TEAM_ID" --wait
+
       - name: Attest MAO library provenance
         uses: actions/attest-build-provenance@v2
         with:
@@ -173,5 +188,6 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          find release -type f -print0 | xargs -0 -I{} cp "{}" "$(basename "{}")"
-          gh release create "$GITHUB_REF_NAME" --generate-notes release/*
+          find release -type f -print0 | while IFS= read -r -d '' file; do cp "$file" "$(basename "$file")"; done
+          mapfile -t files < <(find . -maxdepth 1 -type f -print)
+          gh release create "$GITHUB_REF_NAME" --generate-notes "${files[@]}"
