@@ -2,7 +2,7 @@
 #include "window.h"
 #include "consent.h"
 #include "application_provider.h"
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(MAO_TEST_WINDOW)
 #include "display_desktop.h"
 #endif
 #include <future>
