@@ -1,6 +1,6 @@
 # MAO local window host
 
-Build the MAO component separately from the desktop GUI. The target links the fork's existing CrossDesk wire implementation. It does not require Slint, a public directory, a listener or a saved profile. Windows uses the native window adapter. macOS and Linux use the existing CrossDesk screen-capture and input backends through a GUI-free host adapter.
+Build the MAO component separately from the desktop GUI. The target links the fork's existing CrossDesk wire implementation. It does not require Slint, a public directory, a listener or a saved profile. Windows, macOS and Linux use the existing CrossDesk screen-capture and input backends through a GUI-free host adapter. The MAO host exposes display-scoped capabilities. It never selects or authorizes an application window.
 
 ```sh
 xmake f --CROSSDESK_BUILD_DESKTOP=n --CROSSDESK_BUILD_CLI=n --CROSSDESK_BUILD_MAO=y
@@ -15,10 +15,10 @@ The Windows test takes paths to the two executables and creates its own offscree
 python apps/mao/verify.py path/to/mao-host-test.exe path/to/mao-window-fixture.exe
 ```
 
-The Web selection handshake can be checked separately with the release host. It
-verifies the pending response, host-thread hotkey arm, retry-safe selection
-response and revoke path. A desktop target is optional because an invalid
-foreground selection is expected to remain pending.
+The display inventory handshake can be checked separately with the release host.
+It verifies the display-scoped bind response, opaque display key inventory and
+revoke path. A display target is optional because the check does not attach a
+display or send input.
 
 ```sh
 python apps/mao/verify_web_selection.py path/to/mao-crossdesk-host.exe

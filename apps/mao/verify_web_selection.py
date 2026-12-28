@@ -1,4 +1,4 @@
-"""Verify the Windows Web-driven CrossDesk selection handshake."""
+"""Verify the Windows display inventory handshake."""
 import ctypes
 import json
 import secrets
@@ -21,15 +21,6 @@ def receive(host):
     return json.loads(line)
 
 
-def trigger_selection_hotkey():
-    """Send Ctrl+Shift+F10 through Win32 so the host thread receives WM_HOTKEY."""
-    user32 = ctypes.windll.user32
-    for key in (0x11, 0x10, 0x79):
-        user32.keybd_event(key, 0, 0, 0)
-    for key in (0x79, 0x10, 0x11):
-        user32.keybd_event(key, 0, 2, 0)
-
-
 def main():
     if sys.platform != "win32":
         print("SKIP Web selection verification requires Windows")
@@ -42,27 +33,17 @@ def main():
                             **WINDOWLESS_SUBPROCESS_KWARGS)
     try:
         send(host, {"op": "bind", "protocol": "mao.crossdesk.local/1", "session": session,
-                    "target": target, "selection": "web"})
+                    "target": target})
         bound = receive(host)
-        assert bound["ok"] and bound["mode"] == "selection_pending" and bound["selectionPending"]
-        request = {"op": "select", "session": session, "target": target, "epoch": bound["epoch"]}
-        send(host, request)
-        armed = receive(host)
-        assert armed["ok"] and armed["selectionPending"] and armed["selectionArmed"]
-
-        trigger_selection_hotkey()
-        time.sleep(0.1)
-        send(host, request)
-        selected = receive(host)
-        if selected.get("mode") == "watch":
-            assert selected["ok"] and selected["selectionPending"] is False
-        else:
-            assert selected["ok"] and selected["selectionPending"] and selected["selectionArmed"]
-            assert selected.get("selectionError") in {
-                None, "cancelled", "recursive_window", "invalid_window", "unavailable",
-                "untitled_window", "window_changed", "window_unavailable", "window_in_use",
-                "process_changed", "selection_unavailable",
-            }
+        assert bound["ok"] and bound["mode"] == "display_inventory"
+        assert bound["targetScope"] == "display" and bound["windowTargets"] is False
+        assert isinstance(bound["displayRevision"], str)
+        assert isinstance(bound["displays"], list)
+        send(host, {"op": "list_displays", "session": session, "target": target,
+                    "epoch": bound["epoch"]})
+        listed = receive(host)
+        assert listed["ok"] and listed["displayRevision"] == bound["displayRevision"]
+        assert listed["displays"] == bound["displays"]
 
         send(host, {"op": "revoke", "session": session, "target": target, "epoch": bound["epoch"]})
         revoked = receive(host)
