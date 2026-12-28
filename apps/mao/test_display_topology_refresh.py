@@ -60,6 +60,21 @@ class DisplayTopologyRefreshTest(unittest.TestCase):
             rebuild.index("displays_.clear()"),
         )
 
+    def test_virtual_display_input_uses_independent_pointer_and_clips_physical_cursor(self):
+        display = (ROOT / "apps/mao/display_desktop.cpp").read_text(encoding="utf8")
+        mouse = (ROOT / "apps/desktop/src/platform/windows/input/mouse/mouse_controller.cpp").read_text(
+            encoding="utf8"
+        )
+        self.assertIn("ClipCursor(&bounds)", display)
+        self.assertIn("GetPhysicalCursorPos(&cursor)", display)
+        self.assertIn("SendMouseCommandForDisplay(", display)
+        self.assertIn("IsVirtualDisplay(native_displays_[display_index_])", display)
+        self.assertIn("SendSyntheticMouseCommand", mouse)
+        self.assertIn("create_touch(PT_TOUCH, 1", mouse)
+        synthetic = mouse[mouse.index("int PlatformMouseController::SendSyntheticMouseCommand") :]
+        self.assertNotIn("SendInputOnUserDesktop", synthetic)
+        self.assertNotIn("DISPLAY1", display)
+
 
 if __name__ == "__main__":
     unittest.main()

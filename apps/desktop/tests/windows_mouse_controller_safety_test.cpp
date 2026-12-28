@@ -52,11 +52,37 @@ int main() {
 
   const std::string mouse_controller = ReadFile(
       repo_root / "apps/desktop/src/platform/windows/input/mouse/mouse_controller.cpp");
+  const std::string mouse_controller_header = ReadFile(
+      repo_root / "apps/desktop/src/platform/windows/input/mouse/mouse_controller.h");
+  const std::string display_desktop = ReadFile(
+      repo_root / "apps/mao/display_desktop.cpp");
 
   bool ok = true;
   ok &= ExpectContains("mouse_controller.cpp", mouse_controller,
                        "INPUT ip = {0};");
   ok &= ExpectContains("mouse_controller.cpp", mouse_controller,
                        "SendInput failed for mouse");
+  ok &= ExpectContains("mouse_controller.h", mouse_controller_header,
+                       "SendMouseCommandForDisplay");
+  ok &= ExpectContains("mouse_controller.cpp", mouse_controller,
+                       "SendSyntheticMouseCommand");
+  ok &= ExpectContains("mouse_controller.cpp", mouse_controller,
+                       "create_touch(PT_TOUCH, 1");
+  ok &= ExpectContains("mouse_controller.cpp", mouse_controller,
+                       "Independent virtual-display pointer injection failed");
+  ok &= ExpectContains("display_desktop.cpp", display_desktop,
+                       "ClipCursor(&bounds)");
+  ok &= ExpectContains("display_desktop.cpp", display_desktop,
+                       "ClipCursor(&previous_mouse_clip_)");
+  ok &= ExpectContains("display_desktop.cpp", display_desktop,
+                       "physical_mouse_key_");
+  ok &= ExpectContains("display_desktop.cpp", display_desktop,
+                       "GetPhysicalCursorPos(&cursor)");
+  ok &= ExpectContains("display_desktop.cpp", display_desktop,
+                       "IsVirtualDisplay(native_displays_[display_index_])");
+  ok &= ExpectContains("display_desktop.cpp", display_desktop,
+                       "SendMouseCommandForDisplay(");
+  ok &= ExpectNotContains("display_desktop.cpp", display_desktop,
+                          "DISPLAY1");
   return ok ? 0 : 1;
 }

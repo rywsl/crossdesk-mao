@@ -42,6 +42,15 @@ class MouseController : public DeviceController {
   // Native modifier flags from the sending session, for backends that set them per event.
   virtual int SendMouseCommand(RemoteAction remote_action, int display_index,
                                uint64_t modifier_flags = 0) = 0;
+  // Some desktop surfaces need a pointer plane that is independent from the
+  // user's physical mouse. Platform backends can override this route while
+  // preserving the legacy physical SendMouseCommand behavior everywhere else.
+  virtual int SendMouseCommandForDisplay(RemoteAction remote_action, int display_index,
+                                         bool independent_pointer,
+                                         uint64_t modifier_flags = 0) {
+    (void)independent_pointer;
+    return SendMouseCommand(remote_action, display_index, modifier_flags);
+  }
   virtual bool SupportsNativeTouch() const { return false; }
   virtual bool UsesWaylandPointer() const { return false; }
   // Complete frame for one device. Unchanged contacts have phase stationary.

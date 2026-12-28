@@ -32,6 +32,9 @@ class PlatformMouseController final : public MouseController {
   virtual int Destroy();
   int SendMouseCommand(RemoteAction remote_action, int display_index,
                        uint64_t modifier_flags = 0) override;
+  int SendMouseCommandForDisplay(RemoteAction remote_action, int display_index,
+                                 bool independent_pointer,
+                                 uint64_t modifier_flags = 0) override;
   bool SupportsNativeTouch() const override;
   bool InjectTouch(const std::vector<TouchContact>& frame, const DisplayInfo& display) override;
   void ClearTouchTapHistory() override;
@@ -63,6 +66,9 @@ class PlatformMouseController final : public MouseController {
   };
   bool InjectSingleFinger(HSYNTHETICPOINTERDEVICE device, POINTER_TYPE_INFO& pointer,
                           TouchPhase phase, POINT virtual_origin);
+  int SendSyntheticMouseCommand(const RemoteAction& remote_action,
+                                const DisplayInfo& display);
+  bool SendSyntheticMouseUp();
   bool UpdateCaptionDrag(POINT point, TouchPhase phase, POINT virtual_origin);
   bool ReleaseCaptionDrag();
   std::optional<FingerStroke> finger_;
@@ -72,6 +78,10 @@ class PlatformMouseController final : public MouseController {
   std::mutex display_info_mutex_;
   void* touch_device_ = nullptr;
   void* pen_device_ = nullptr;
+  void* synthetic_mouse_device_ = nullptr;
+  POINT synthetic_mouse_position_{};
+  bool synthetic_mouse_position_valid_ = false;
+  bool synthetic_mouse_contact_ = false;
   std::atomic<unsigned> pressed_buttons_{0};
 };
 }  // namespace crossdesk
