@@ -21,6 +21,11 @@ std::filesystem::path SystemRundll32Path();
 std::wstring BuildVddOwnerRundll32Parameters(
     const std::filesystem::path& module, DWORD owner, bool privacy);
 
+// Confirm that a process loaded the expected MAO DLL. The elevated owner uses
+// this in addition to the PID and interactive-session fence because the MAO
+// caller is a host process rather than CrossDesk.exe.
+bool ProcessLoadsModule(DWORD process_id, const std::filesystem::path& module);
+
 }  // namespace crossdesk
 
 #endif  // CROSSDESK_PLATFORM_WINDOWS_VDD_OWNER_H_

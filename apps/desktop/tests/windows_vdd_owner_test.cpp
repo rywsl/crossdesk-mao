@@ -4,6 +4,7 @@
 #include <iostream>
 #include <string>
 
+#include "platform/windows/executable_path.h"
 #include "platform/windows/virtual_display/vdd_owner.h"
 
 namespace {
@@ -62,5 +63,13 @@ int main() {
   ok &= Expect(!rundll32.empty() &&
                    _wcsicmp(rundll32.filename().c_str(), L"rundll32.exe") == 0,
                "rundll32 resolves from the Windows system directory");
+  const auto own_module = crossdesk::platform::ModulePathFromAddress(
+      reinterpret_cast<const void*>(&main));
+  ok &= Expect(crossdesk::ProcessLoadsModule(GetCurrentProcessId(), own_module),
+               "current process reports its loaded test module");
+  ok &= Expect(!crossdesk::ProcessLoadsModule(
+                   GetCurrentProcessId(),
+                   L"C:\\CrossDesk\\missing-mao-crossdesk.dll"),
+               "unloaded module path is rejected");
   return ok ? 0 : 1;
 }

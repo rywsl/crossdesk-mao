@@ -35,6 +35,9 @@ class VddOwnerExportTest(unittest.TestCase):
         self.assertIn("CrossDeskVddOwner", owner_protocol)
         self.assertIn("ParseVddOwnerCommand", entrypoint)
         self.assertIn("RunVddBroker(nullptr, privacy, owner)", entrypoint)
+        self.assertIn("if (expected_pid)", broker)
+        self.assertIn("ProcessLoadsModule(pid, owner_module)", broker)
+        self.assertIn('RunsSiblingExecutable(process.value, L"CrossDesk.exe")', broker)
         self.assertNotIn("crossdesk_session_helper.exe", broker)
 
     def test_mao_release_does_not_publish_session_helper(self):

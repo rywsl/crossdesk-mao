@@ -60,6 +60,11 @@ bool TrustedClient(HANDLE pipe, DWORD expected_pid, Handle& process) {
       !GetNamedPipeClientSessionId(pipe, &session) || session != WTSGetActiveConsoleSessionId())
     return false;
   process.value = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, pid);
+  if (expected_pid) {
+    const auto owner_module = platform::ModulePathFromAddress(
+        reinterpret_cast<const void*>(&RunVddBroker));
+    return process.value && ProcessLoadsModule(pid, owner_module);
+  }
   return RunsSiblingExecutable(process.value, L"CrossDesk.exe");
 }
 

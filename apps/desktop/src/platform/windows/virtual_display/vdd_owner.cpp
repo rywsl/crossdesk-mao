@@ -3,6 +3,7 @@
 #include <cctype>
 #include <limits>
 #include <sstream>
+#include <tlhelp32.h>
 #include <vector>
 
 namespace crossdesk {
@@ -52,6 +53,35 @@ std::wstring BuildVddOwnerRundll32Parameters(
   if (module.empty() || !owner) return {};
   return L"\"" + module.wstring() + L"\",CrossDeskVddOwner --vdd-owner " +
          std::to_wstring(owner) + (privacy ? L" privacy" : L" headless");
+}
+
+bool ProcessLoadsModule(DWORD process_id, const std::filesystem::path& module) {
+  if (!process_id || module.empty()) return false;
+  const auto expected = module.lexically_normal().wstring();
+  HANDLE snapshot = INVALID_HANDLE_VALUE;
+  for (int attempt = 0; attempt != 3; ++attempt) {
+    snapshot = CreateToolhelp32Snapshot(
+        TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, process_id);
+    if (snapshot != INVALID_HANDLE_VALUE) break;
+    if (GetLastError() != ERROR_BAD_LENGTH) return false;
+  }
+  if (snapshot == INVALID_HANDLE_VALUE) return false;
+
+  MODULEENTRY32W entry{sizeof(entry)};
+  bool found = false;
+  if (Module32FirstW(snapshot, &entry)) {
+    do {
+      const auto loaded = std::filesystem::path(entry.szExePath)
+                              .lexically_normal()
+                              .wstring();
+      if (!_wcsicmp(loaded.c_str(), expected.c_str())) {
+        found = true;
+        break;
+      }
+    } while (Module32NextW(snapshot, &entry));
+  }
+  CloseHandle(snapshot);
+  return found;
 }
 
 }  // namespace crossdesk
