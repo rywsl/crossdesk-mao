@@ -177,11 +177,11 @@ end
 if has_config("CROSSDESK_BUILD_MAO") then
     target("mao-crossdesk-library")
         set_kind("shared")
-        set_basename("mao-desktop-control")
-        add_defines("MAO_DESKTOP_CONTROL_BUILD")
+        set_basename("mao-computer-use-runtime")
+        add_defines("MAO_COMPUTER_USE_RUNTIME_BUILD")
         add_deps("crossdesk_wire", "screen_capturer", "device_controller")
         add_packages("libyuv")
-        add_files(path.join(source_dir, "apps/mao/mao_desktop_control.cpp"))
+        add_files(path.join(source_dir, "apps/mao/mao_computer_use_runtime.cpp"))
         if is_plat("windows") then
             add_files(path.join(source_dir, "apps/mao/display_desktop.cpp"))
             add_includedirs(path.join(source_dir, "apps/desktop/src/device_controller"),
@@ -193,9 +193,9 @@ if has_config("CROSSDESK_BUILD_MAO") then
                 path.join(source_dir, "apps/desktop/src/screen_capturer"))
         end
         add_includedirs(path.join(source_dir, "include"), {public = true})
-        add_headerfiles(path.join(source_dir, "include/mao_desktop_control.h"), {install = false})
+        add_headerfiles(path.join(source_dir, "include/mao_computer_use_runtime.h"), {install = false})
         if is_plat("windows") then
-            add_shflags("/DEF:" .. path.join(source_dir, "apps/mao/mao_desktop_control.def"), {force = true})
+            add_shflags("/DEF:" .. path.join(source_dir, "apps/mao/mao_computer_use_runtime.def"), {force = true})
         elseif is_plat("linux", "macosx") then
             add_cxflags("-fvisibility=hidden", "-fvisibility-inlines-hidden")
         end
@@ -204,7 +204,7 @@ if has_config("CROSSDESK_BUILD_MAO") then
         set_default(false)
         set_kind("binary")
         add_deps("mao-crossdesk-library")
-        add_files(path.join(source_dir, "apps/mao/mao_desktop_control_smoke.cpp"))
+        add_files(path.join(source_dir, "apps/mao/mao_computer_use_runtime_smoke.cpp"))
         add_includedirs(path.join(source_dir, "include"))
     target_end()
     target("mao-crossdesk-host")

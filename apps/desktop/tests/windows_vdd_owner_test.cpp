@@ -47,12 +47,12 @@ int main() {
   }
 
   const std::filesystem::path module =
-      L"C:\\Program Files\\CrossDesk\\mao-desktop-control.dll";
+      L"C:\\Program Files\\CrossDesk\\mao-computer-use-runtime.dll";
   const auto parameters = crossdesk::BuildVddOwnerRundll32Parameters(
       module, 31415, true);
   ok &= Expect(parameters ==
-                   L"\"C:\\Program Files\\CrossDesk\\mao-desktop-control.dll\","
-                   L"MaoDesktopControlVddOwner --vdd-owner 31415 privacy",
+                   L"\"C:\\Program Files\\CrossDesk\\mao-computer-use-runtime.dll\","
+                   L"MaoComputerUseRuntimeVddOwner --vdd-owner 31415 privacy",
                "rundll32 parameters quote the module and preserve protocol");
   ok &= Expect(crossdesk::BuildVddOwnerRundll32Parameters({}, 1, false).empty(),
                "empty module path is rejected");
@@ -69,7 +69,7 @@ int main() {
                "current process reports its loaded test module");
   ok &= Expect(!crossdesk::ProcessLoadsModule(
                    GetCurrentProcessId(),
-                   L"C:\\CrossDesk\\missing-mao-desktop-control.dll"),
+                   L"C:\\CrossDesk\\missing-mao-computer-use-runtime.dll"),
                "unloaded module path is rejected");
   return ok ? 0 : 1;
 }

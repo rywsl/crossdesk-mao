@@ -33,7 +33,7 @@ SOURCES = [
     "apps/mao/stage_release.py", "apps/mao/release_verify.py",
     "apps/mao/publish_release.py", "apps/mao/windows_process.py",
     "apps/mao/check_test_processes.py",
-    "include/mao_desktop_control.h", "apps/mao/mao_desktop_control.cpp",
+    "include/mao_computer_use_runtime.h", "apps/mao/mao_computer_use_runtime.cpp",
     "apps/desktop/src/platform/windows/virtual_display/virtual_display_provisioner.h",
     "apps/desktop/src/platform/windows/virtual_display/virtual_display_provisioner.cpp",
     "apps/desktop/src/platform/windows/virtual_display/vdd_display.h",
@@ -86,8 +86,8 @@ def current_arch():
 def artifact_name(platform_name, kind="library"):
     if kind == "host":
         return "mao-crossdesk-host.exe" if platform_name == "win32" else "mao-crossdesk-host"
-    return {"win32": "mao-desktop-control.dll", "darwin": "mao-desktop-control.dylib",
-            "linux": "libmao-desktop-control.so"}[platform_name]
+    return {"win32": "mao-computer-use-runtime.dll", "darwin": "mao-computer-use-runtime.dylib",
+            "linux": "libmao-computer-use-runtime.so"}[platform_name]
 
 
 WINDOWS_VDD_FILES = (
@@ -260,7 +260,7 @@ def main():
         else:
             # A shared library cannot be executed as a process. The native smoke
             # test is run by CI and recorded in the build receipt when available.
-            preflight = {"component": "library", "abi": "mao-desktop-control/1", "status": "not-run"}
+            preflight = {"component": "library", "abi": "mao-computer-use-runtime/1", "status": "not-run"}
         dependencies = dependency_receipt(target, platform_name)
         tool_version = None
         if compiler:
@@ -276,7 +276,7 @@ def main():
                     "source": commit, "protocol": PROTOCOL, "size": target.stat().st_size,
                     "digest": digest(target), "channel": channel}
         if artifact_kind == "library":
-            manifest["abi"] = "mao-desktop-control/1"
+            manifest["abi"] = "mao-computer-use-runtime/1"
             if runtime is not None:
                 manifest["runtime"] = {"vdd": "runtime/vdd"}
         (stage / "manifest.unsigned.json").write_bytes(

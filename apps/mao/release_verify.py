@@ -79,7 +79,7 @@ def verify(root: Path) -> dict:
         fail("manifest fields are not exact")
     if manifest["component"] not in {"host", "library"} or manifest["protocol"] != PROTOCOL:
         fail("manifest component or protocol is invalid")
-    if manifest["component"] == "library" and manifest.get("abi") != "mao-desktop-control/1":
+    if manifest["component"] == "library" and manifest.get("abi") != "mao-computer-use-runtime/1":
         fail("library ABI is invalid")
     channel = manifest["channel"]
     if not isinstance(channel, dict) or not isinstance(channel.get("sequence"), int) or channel["sequence"] <= 0:

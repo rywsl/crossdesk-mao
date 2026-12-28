@@ -29,23 +29,23 @@ jobs:
           - platform: windows
             arch: x64
             runner: windows-2025
-            library: mao-desktop-control.dll
+            library: mao-computer-use-runtime.dll
           - platform: macos
             arch: x64
             runner: macos-13
-            library: mao-desktop-control.dylib
+            library: mao-computer-use-runtime.dylib
           - platform: macos
             arch: arm64
             runner: macos-14
-            library: mao-desktop-control.dylib
+            library: mao-computer-use-runtime.dylib
           - platform: linux
             arch: x64
             runner: ubuntu-24.04
-            library: libmao-desktop-control.so
+            library: libmao-computer-use-runtime.so
           - platform: linux
             arch: arm64
             runner: ubuntu-24.04-arm
-            library: libmao-desktop-control.so
+            library: libmao-computer-use-runtime.so
     runs-on: ${{ matrix.runner }}
     env:
       SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
@@ -111,7 +111,7 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -euo pipefail
-          OUT="dist/mao-desktop-control-${{ matrix.platform }}-${{ matrix.arch }}-${VERSION}"
+          OUT="dist/mao-computer-use-runtime-${{ matrix.platform }}-${{ matrix.arch }}-${VERSION}"
           mkdir -p "$OUT/include"
           LIB=$(find build -type f -name '${{ matrix.library }}' -print -quit)
           test -n "$LIB"
@@ -123,8 +123,8 @@ jobs:
             SIGNING_STATUS=unsigned
           fi
           if [[ "${{ matrix.platform }}" == windows ]]; then
-            IMP=$(find build -type f -name 'mao-desktop-control.lib' -print -quit || true)
-            if [[ -n "$IMP" ]]; then cp "$IMP" "$OUT/mao-desktop-control.lib"; fi
+            IMP=$(find build -type f -name 'mao-computer-use-runtime.lib' -print -quit || true)
+            if [[ -n "$IMP" ]]; then cp "$IMP" "$OUT/mao-computer-use-runtime.lib"; fi
             mkdir -p "$OUT/runtime/vdd/x64" "$OUT/runtime/vdd/ARM64"
             for arch in x64 ARM64; do
               for file in MttVDD.inf MttVDD.cat MttVDD.dll; do
@@ -134,7 +134,7 @@ jobs:
             done
             cp apps/desktop/resources/windows/vdd/LICENSE.txt "$OUT/runtime/vdd/LICENSE.txt"
           fi
-          cp include/mao_desktop_control.h "$OUT/include/mao_desktop_control.h"
+          cp include/mao_computer_use_runtime.h "$OUT/include/mao_computer_use_runtime.h"
           # Windows SignPath runs after this package is uploaded. Linux remains
           # checksum and provenance protected because no public code-signing CA
           # is bundled with GitHub-hosted runners.
@@ -143,7 +143,7 @@ jobs:
           else
             RUNTIME=''
           fi
-          printf '{"component":"library","abi":"mao-desktop-control/1","platform":"%s","arch":"%s","version":"%s","signingStatus":"%s"%s}\n' \
+          printf '{"component":"library","abi":"mao-computer-use-runtime/1","platform":"%s","arch":"%s","version":"%s","signingStatus":"%s"%s}\n' \
             '${{ matrix.platform }}' '${{ matrix.arch }}' "$VERSION" "$SIGNING_STATUS" "$RUNTIME" > "$OUT/release-manifest.json"
           (cd "$OUT" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS 2>/dev/null || find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 shasum -a 256 > SHA256SUMS)
           git archive --format=tar.gz --prefix="crossdesk-mao-${VERSION}/" HEAD > "$OUT/crossdesk-mao-source.tar.gz"
@@ -154,8 +154,8 @@ jobs:
         id: upload-unsigned
         uses: actions/upload-artifact@v6
         with:
-          name: mao-desktop-control-unsigned-${{ matrix.arch }}-${{ steps.version.outputs.version }}
-          path: ${{ steps.package.outputs.path }}/mao-desktop-control.dll
+          name: mao-computer-use-runtime-unsigned-${{ matrix.arch }}-${{ steps.version.outputs.version }}
+          path: ${{ steps.package.outputs.path }}/mao-computer-use-runtime.dll
           if-no-files-found: error
 
       - name: Sign Windows DLL with SignPath when configured
@@ -175,20 +175,20 @@ jobs:
         if: matrix.platform == 'windows' && env.SIGNPATH_API_TOKEN != '' && steps.signpath.outcome == 'success'
         shell: pwsh
         run: |
-          $signed = Get-ChildItem -Path "${{ github.workspace }}\signpath\signed" -Filter "mao-desktop-control.dll" -Recurse | Select-Object -First 1
-          if (-not $signed) { throw "SignPath did not return mao-desktop-control.dll" }
-          Copy-Item $signed.FullName "${{ steps.package.outputs.path }}\mao-desktop-control.dll" -Force
-          $hash = (Get-FileHash "${{ steps.package.outputs.path }}\mao-desktop-control.dll" -Algorithm SHA256).Hash.ToLowerInvariant()
-          $line = "$hash *mao-desktop-control.dll"
+          $signed = Get-ChildItem -Path "${{ github.workspace }}\signpath\signed" -Filter "mao-computer-use-runtime.dll" -Recurse | Select-Object -First 1
+          if (-not $signed) { throw "SignPath did not return mao-computer-use-runtime.dll" }
+          Copy-Item $signed.FullName "${{ steps.package.outputs.path }}\mao-computer-use-runtime.dll" -Force
+          $hash = (Get-FileHash "${{ steps.package.outputs.path }}\mao-computer-use-runtime.dll" -Algorithm SHA256).Hash.ToLowerInvariant()
+          $line = "$hash *mao-computer-use-runtime.dll"
           $shaPath = "${{ steps.package.outputs.path }}\SHA256SUMS"
-          $lines = Get-Content $shaPath | Where-Object { $_ -notmatch "\*mao-desktop-control\.dll$" }
+          $lines = Get-Content $shaPath | Where-Object { $_ -notmatch "\*mao-computer-use-runtime\.dll$" }
           @($lines) + $line | Set-Content -Encoding utf8 $shaPath
 
       - name: Upload MAO library artifact
         id: upload
         uses: actions/upload-artifact@v6
         with:
-          name: mao-desktop-control-${{ matrix.platform }}-${{ matrix.arch }}-${{ steps.version.outputs.version }}
+          name: mao-computer-use-runtime-${{ matrix.platform }}-${{ matrix.arch }}-${{ steps.version.outputs.version }}
           path: ${{ steps.package.outputs.path }}
           if-no-files-found: error
 
@@ -226,7 +226,7 @@ jobs:
         uses: actions/download-artifact@v8
         with:
           path: release
-          pattern: mao-desktop-control-*
+          pattern: mao-computer-use-runtime-*
           merge-multiple: false
       - name: Create GitHub release
         env:

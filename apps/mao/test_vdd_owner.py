@@ -7,7 +7,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 class VddOwnerExportTest(unittest.TestCase):
     def test_dll_exports_keep_c_abi_and_add_owner_entrypoint(self):
-        definition = (ROOT / "apps/mao/mao_desktop_control.def").read_text(encoding="utf8")
+        definition = (ROOT / "apps/mao/mao_computer_use_runtime.def").read_text(encoding="utf8")
         exports = {
             line.strip()
             for line in definition.splitlines()
@@ -15,11 +15,11 @@ class VddOwnerExportTest(unittest.TestCase):
         }
         self.assertTrue(
             {
-                "mao_desktop_control_create",
-                "mao_desktop_control_request",
-                "mao_desktop_control_free_response",
-                "mao_desktop_control_destroy",
-                "MaoDesktopControlVddOwner",
+                "mao_computer_use_runtime_create",
+                "mao_computer_use_runtime_request",
+                "mao_computer_use_runtime_free_response",
+                "mao_computer_use_runtime_destroy",
+                "MaoComputerUseRuntimeVddOwner",
             }.issubset(exports)
         )
 
@@ -30,9 +30,9 @@ class VddOwnerExportTest(unittest.TestCase):
         owner_protocol = (
             ROOT / "apps/desktop/src/platform/windows/virtual_display/vdd_owner.cpp"
         ).read_text(encoding="utf8")
-        entrypoint = (ROOT / "apps/mao/mao_desktop_control.cpp").read_text(encoding="utf8")
+        entrypoint = (ROOT / "apps/mao/mao_computer_use_runtime.cpp").read_text(encoding="utf8")
         self.assertIn("SystemRundll32Path", broker)
-        self.assertIn("MaoDesktopControlVddOwner", owner_protocol)
+        self.assertIn("MaoComputerUseRuntimeVddOwner", owner_protocol)
         self.assertIn("ParseVddOwnerCommand", entrypoint)
         self.assertIn("RunVddBroker(nullptr, privacy, owner)", entrypoint)
         self.assertIn("if (expected_pid)", broker)

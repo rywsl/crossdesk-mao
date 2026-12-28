@@ -1,7 +1,0 @@
-LIBRARY mao-desktop-control
-EXPORTS
-    mao_desktop_control_create
-    mao_desktop_control_request
-    mao_desktop_control_free_response
-    mao_desktop_control_destroy
-    MaoDesktopControlVddOwner
