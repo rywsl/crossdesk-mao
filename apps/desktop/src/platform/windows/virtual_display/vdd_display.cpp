@@ -18,6 +18,7 @@
 #include <optional>
 #include <mutex>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "rd_log.h"
@@ -101,7 +102,12 @@ std::vector<std::wstring> VddSources(const wchar_t* expected = nullptr) {
       return a.targetInfo.id < b.targetInfo.id;
     });
     for (const auto& path : paths) {
-      if (!path.targetInfo.targetAvailable) continue;
+      // An IDD target can be present in CCD while Windows is still deciding
+      // whether its path belongs to the active desktop.  Treating that
+      // transitional target as attached makes the broker return before GDI,
+      // DXGI and the desktop compositor can capture it.
+      if (!(path.flags & DISPLAYCONFIG_PATH_ACTIVE) || !path.targetInfo.targetAvailable)
+        continue;
       const auto instance = VddInstance(path.targetInfo);
       if (instance.empty() || (expected && _wcsicmp(instance.c_str(), expected))) continue;
       DISPLAYCONFIG_SOURCE_DEVICE_NAME name{};
@@ -513,6 +519,221 @@ bool ReadWindowsDisplayConfig(UINT32 flags, std::vector<DISPLAYCONFIG_PATH_INFO>
   return false;
 }
 
+bool IsVddDisplayTarget(const DISPLAYCONFIG_PATH_TARGET_INFO& target);
+
+using PhysicalTopologySnapshot = std::unordered_map<std::string, bool>;
+
+std::string TopologyTargetKey(const DISPLAYCONFIG_PATH_TARGET_INFO& target) {
+  return std::to_string(target.adapterId.HighPart) + ":" +
+         std::to_string(target.adapterId.LowPart) + ":" + std::to_string(target.id);
+}
+
+PhysicalTopologySnapshot CapturePhysicalTopology() {
+  PhysicalTopologySnapshot snapshot;
+  std::vector<DISPLAYCONFIG_PATH_INFO> paths;
+  std::vector<DISPLAYCONFIG_MODE_INFO> modes;
+  if (!ReadWindowsDisplayConfig(QDC_ALL_PATHS | QDC_VIRTUAL_MODE_AWARE, paths, modes))
+    return snapshot;
+  for (const auto& path : paths) {
+    if (!IsVddDisplayTarget(path.targetInfo))
+      snapshot.emplace(TopologyTargetKey(path.targetInfo),
+                       (path.flags & DISPLAYCONFIG_PATH_ACTIVE) != 0);
+  }
+  return snapshot;
+}
+
+// A newly-created IDD target can be active in CCD while still sharing the
+// source group used by the current physical topology.  DXGI then reports no
+// HMONITOR for the VDD output, so the capture backend cannot expose it as an
+// independent display.  Apply the target as a standalone virtual source while
+// supplying every currently active path and its mode table.  SetDisplayConfig
+// treats the supplied path array as the complete active topology, so passing
+// only the VDD path would turn a "second screen only" layout into a new
+// single-display layout.
+bool TryActivateIndependentVddPath(const std::wstring& instance,
+                                   const PhysicalTopologySnapshot& physical_topology,
+                                   VirtualDisplayMode size,
+                                   std::string* error) {
+  const bool have_physical_snapshot = !physical_topology.empty();
+  std::vector<DISPLAYCONFIG_PATH_INFO> paths;
+  std::vector<DISPLAYCONFIG_MODE_INFO> modes;
+  if (!ReadWindowsDisplayConfig(QDC_ONLY_ACTIVE_PATHS | QDC_VIRTUAL_MODE_AWARE,
+                                paths, modes)) {
+    SetError(error, "vdd_topology_query_failed");
+    return false;
+  }
+  LONG virtual_left = 0;
+  for (const auto& path : paths) {
+    if (!VddInstance(path.targetInfo).empty() ||
+        !(path.flags & DISPLAYCONFIG_PATH_ACTIVE)) continue;
+    const UINT32 index = path.sourceInfo.sourceModeInfoIdx;
+    if (!(path.flags & DISPLAYCONFIG_PATH_SUPPORT_VIRTUAL_MODE) ||
+        index >= modes.size() || modes[index].infoType != DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE)
+      continue;
+    const auto& mode = modes[index].sourceMode;
+    const auto right = static_cast<long long>(mode.position.x) + mode.width;
+    if (right > virtual_left && right <= LONG_MAX) virtual_left = static_cast<LONG>(right);
+  }
+  bool vdd_found = false;
+  for (auto& path : paths) {
+    const auto vdd = VddInstance(path.targetInfo);
+    if (!vdd.empty()) {
+      if (_wcsicmp(vdd.c_str(), instance.c_str()) == 0) {
+        vdd_found = true;
+        path.flags |= DISPLAYCONFIG_PATH_ACTIVE;
+        DISPLAYCONFIG_MODE_INFO source{};
+        source.infoType = DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE;
+        source.id = path.sourceInfo.id;
+        source.adapterId = path.sourceInfo.adapterId;
+        source.sourceMode.width = size.width;
+        source.sourceMode.height = size.height;
+        source.sourceMode.pixelFormat = DISPLAYCONFIG_PIXELFORMAT_32BPP;
+        source.sourceMode.position = {virtual_left, 0};
+        auto existing_source = std::find_if(modes.begin(), modes.end(), [&](const auto& mode) {
+          return mode.infoType == DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE &&
+                 mode.id == source.id && mode.adapterId.HighPart == source.adapterId.HighPart &&
+                 mode.adapterId.LowPart == source.adapterId.LowPart;
+        });
+        UINT32 source_index = 0;
+        if (existing_source == modes.end()) {
+          source_index = static_cast<UINT32>(modes.size());
+          modes.push_back(source);
+        } else {
+          source_index = static_cast<UINT32>(std::distance(modes.begin(), existing_source));
+          existing_source->sourceMode = source.sourceMode;
+        }
+        if (path.flags & DISPLAYCONFIG_PATH_SUPPORT_VIRTUAL_MODE) {
+          // An invalid clone group explicitly says that this path is independent.
+          // Supply a fresh source mode so it does not reuse the physical clone
+          // group's source image.
+          path.sourceInfo.cloneGroupId = DISPLAYCONFIG_PATH_CLONE_GROUP_INVALID;
+          path.sourceInfo.sourceModeInfoIdx = source_index;
+          path.targetInfo.desktopModeInfoIdx = DISPLAYCONFIG_PATH_DESKTOP_IMAGE_IDX_INVALID;
+          path.targetInfo.targetModeInfoIdx = DISPLAYCONFIG_PATH_TARGET_MODE_IDX_INVALID;
+          path.targetInfo.refreshRate = {
+              static_cast<UINT32>(VddTargetFrameRate()), 1};
+          path.targetInfo.scanLineOrdering = DISPLAYCONFIG_SCANLINE_ORDERING_PROGRESSIVE;
+        } else {
+          path.sourceInfo.modeInfoIdx = source_index;
+          path.targetInfo.modeInfoIdx = DISPLAYCONFIG_PATH_MODE_IDX_INVALID;
+        }
+      }
+      continue;
+    }
+    if (have_physical_snapshot) {
+      const auto found = physical_topology.find(TopologyTargetKey(path.targetInfo));
+      // Replay the physical active set captured before SwDeviceCreate. A
+      // connector that appeared during provisioning is left at its current
+      // Windows state and will still enter MAO's exclusion table as new.
+      if (found != physical_topology.end()) {
+        if (found->second) path.flags |= DISPLAYCONFIG_PATH_ACTIVE;
+        else path.flags &= ~DISPLAYCONFIG_PATH_ACTIVE;
+      }
+      // The active path query can carry a target mode for a path whose source
+      // mode is intentionally absent. SetDisplayConfig rejects a target-only
+      // supplied path, so let best-mode logic regenerate the pair together.
+      if (path.flags & DISPLAYCONFIG_PATH_SUPPORT_VIRTUAL_MODE) {
+        if (path.sourceInfo.sourceModeInfoIdx == DISPLAYCONFIG_PATH_SOURCE_MODE_IDX_INVALID) {
+          path.sourceInfo.cloneGroupId = DISPLAYCONFIG_PATH_CLONE_GROUP_INVALID;
+          path.targetInfo.desktopModeInfoIdx = DISPLAYCONFIG_PATH_DESKTOP_IMAGE_IDX_INVALID;
+          path.targetInfo.targetModeInfoIdx = DISPLAYCONFIG_PATH_TARGET_MODE_IDX_INVALID;
+        }
+      } else if (path.sourceInfo.modeInfoIdx == DISPLAYCONFIG_PATH_MODE_IDX_INVALID) {
+        path.targetInfo.modeInfoIdx = DISPLAYCONFIG_PATH_MODE_IDX_INVALID;
+      }
+    }
+  }
+  if (!vdd_found) {
+    SetError(error, "vdd_active_path_not_found");
+    return false;
+  }
+  std::vector<DISPLAYCONFIG_PATH_INFO> active_paths;
+  active_paths.reserve(paths.size());
+  for (const auto& path : paths)
+    if (path.flags & DISPLAYCONFIG_PATH_ACTIVE) active_paths.push_back(path);
+  if (active_paths.empty()) {
+    SetError(error, "vdd_no_active_paths");
+    return false;
+  }
+  LOG_INFO("VDD: applying independent topology, all_paths={}, active_paths={}, modes={}, physical_snapshot={}, virtual_left={}",
+           paths.size(), active_paths.size(), modes.size(), physical_topology.size(), virtual_left);
+  const auto apply = [&](UINT32 extra_flags) {
+    return SetDisplayConfig(
+        static_cast<UINT32>(active_paths.size()), active_paths.data(),
+        static_cast<UINT32>(modes.size()), modes.data(),
+        SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_APPLY | SDC_VIRTUAL_MODE_AWARE | extra_flags);
+  };
+  LONG result = apply(0);
+  if (result == ERROR_BAD_CONFIGURATION || result == ERROR_INVALID_PARAMETER ||
+      result == ERROR_GEN_FAILURE) {
+    for (auto& path : active_paths) {
+      if (_wcsicmp(VddInstance(path.targetInfo).c_str(), instance.c_str()) != 0) continue;
+      path.targetInfo.refreshRate = {};
+      path.targetInfo.scanLineOrdering = DISPLAYCONFIG_SCANLINE_ORDERING_UNSPECIFIED;
+      break;
+    }
+    result = apply(SDC_ALLOW_CHANGES);
+  }
+  if (result != ERROR_SUCCESS) {
+    LOG_WARN("VDD: independent topology rejected by SetDisplayConfig, error={}", result);
+    SetError(error, "vdd_independent_path_failed:" + std::to_string(result));
+    return false;
+  }
+
+  std::vector<DISPLAYCONFIG_PATH_INFO> verified_paths;
+  std::vector<DISPLAYCONFIG_MODE_INFO> verified_modes;
+  if (!ReadWindowsDisplayConfig(QDC_ONLY_ACTIVE_PATHS | QDC_VIRTUAL_MODE_AWARE,
+                                verified_paths, verified_modes)) {
+    SetError(error, "vdd_topology_verify_failed");
+    return false;
+  }
+  bool verified_vdd = false;
+  PhysicalTopologySnapshot verified_physical;
+  for (const auto& path : verified_paths) {
+    const auto vdd = VddInstance(path.targetInfo);
+    if (!vdd.empty()) {
+      if (_wcsicmp(vdd.c_str(), instance.c_str()) == 0) {
+        const bool independent = (path.flags & DISPLAYCONFIG_PATH_SUPPORT_VIRTUAL_MODE)
+            ? path.sourceInfo.cloneGroupId == DISPLAYCONFIG_PATH_CLONE_GROUP_INVALID &&
+              path.sourceInfo.sourceModeInfoIdx != DISPLAYCONFIG_PATH_SOURCE_MODE_IDX_INVALID
+            : path.sourceInfo.modeInfoIdx != DISPLAYCONFIG_PATH_MODE_IDX_INVALID &&
+              path.targetInfo.modeInfoIdx == DISPLAYCONFIG_PATH_MODE_IDX_INVALID;
+        verified_vdd = (path.flags & DISPLAYCONFIG_PATH_ACTIVE) != 0 && independent;
+      }
+      continue;
+    }
+    verified_physical.emplace(TopologyTargetKey(path.targetInfo), true);
+  }
+  for (const auto& [key, active] : physical_topology) {
+    if (active != (verified_physical.find(key) != verified_physical.end())) {
+      SetError(error, "vdd_physical_topology_verify_failed");
+      return false;
+    }
+  }
+  if (!verified_vdd) {
+    SetError(error, "vdd_independent_path_verify_failed");
+    return false;
+  }
+  LOG_INFO("VDD: independent topology verified, active_paths={}, physical_active={}",
+           verified_paths.size(), verified_physical.size());
+  return true;
+}
+
+bool ActivateIndependentVddPath(const std::wstring& instance,
+                                const PhysicalTopologySnapshot& physical_topology,
+                                VirtualDisplayMode size,
+                                std::string* error) {
+  std::string last_error;
+  const ULONGLONG deadline = GetTickCount64() + 10000;
+  while (true) {
+    if (TryActivateIndependentVddPath(instance, physical_topology, size, &last_error)) return true;
+    if (GetTickCount64() >= deadline) break;
+    Sleep(150);
+  }
+  SetError(error, last_error.empty() ? "vdd_independent_path_failed" : last_error);
+  return false;
+}
+
 namespace {
 bool SameScaleTarget(const DISPLAYCONFIG_PATH_TARGET_INFO& a, const DISPLAYCONFIG_PATH_TARGET_INFO& b) {
   return a.adapterId.HighPart == b.adapterId.HighPart && a.adapterId.LowPart == b.adapterId.LowPart &&
@@ -869,6 +1090,7 @@ bool VddDisplay::Create(const VirtualDisplaySettings& settings, bool for_privacy
                         const std::function<bool(const std::wstring&)>& arrived) {
   // The INF supports both Root\MttVDD and MttVDD. Use the software device
   // match so setup never leaves a root-enumerated monitor on the desktop.
+  const auto physical_topology = CapturePhysicalTopology();
   ScopedVddMode table(settings);
   DeviceCreation creation;
   if (!creation.ready) {
@@ -898,8 +1120,17 @@ bool VddDisplay::Create(const VirtualDisplaySettings& settings, bool for_privacy
     return false;
   }
   instance_ = std::move(creation.instance);
+  // Make the headless output independent before the client acknowledges the
+  // broker callback. If CCD rejects the supplied topology, the broker must
+  // return that failure instead of handing MAO a lease that can never capture.
+  if (!for_privacy && !ActivateIndependentVddPath(instance_, physical_topology, settings.mode, error)) {
+    Release(nullptr);
+    return false;
+  }
   // The privacy guard can activate an inactive target itself. A headless
   // capturer needs a source on the desktop before it can start duplication.
+  // The independent-path helper above retries until CCD has published the
+  // target, so the callback is only acknowledged after the path is usable.
   if (!arrived(instance_)) {
     SetError(error, "vdd_monitor_not_attached");
     Release(nullptr);

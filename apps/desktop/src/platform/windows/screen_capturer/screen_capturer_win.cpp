@@ -1106,6 +1106,50 @@ int ScreenCapturerWin::Start(bool show_cursor) {
   return 0;
 }
 
+int ScreenCapturerWin::RefreshDisplayTopology() {
+  if (!running_.load(std::memory_order_relaxed)) return -1;
+
+  const bool show_cursor = show_cursor_.load(std::memory_order_relaxed);
+  const int previous_monitor = monitor_index_.load(std::memory_order_relaxed);
+  std::string previous_name;
+  {
+    std::lock_guard lock(alias_mutex_);
+    if (previous_monitor >= 0 &&
+        previous_monitor < static_cast<int>(canonical_displays_.size()))
+      previous_name = canonical_displays_[previous_monitor].name;
+  }
+
+  if (Stop() != 0 || Start(show_cursor) != 0) {
+    // Keep a failed topology probe from leaving the existing capture stopped.
+    if (!running_.load(std::memory_order_relaxed)) Start(show_cursor);
+    return -1;
+  }
+
+  std::vector<DisplayInfo> current;
+  {
+    std::lock_guard lock(impl_mutex_);
+    if (!impl_) return -1;
+    current = impl_->GetDisplayInfoList();
+  }
+  if (current.empty()) return -1;
+  BuildCanonicalFromImpl(std::move(current));
+
+  int next_monitor = -1;
+  if (!previous_name.empty()) {
+    std::lock_guard lock(alias_mutex_);
+    for (std::size_t index = 0; index < canonical_displays_.size(); ++index) {
+      if (canonical_displays_[index].name == previous_name) {
+        next_monitor = static_cast<int>(index);
+        break;
+      }
+    }
+  }
+  if (next_monitor < 0) next_monitor = std::min(previous_monitor,
+      static_cast<int>(canonical_displays_.size()) - 1);
+  if (next_monitor < 0 || SwitchTo(next_monitor) != 0) return -1;
+  return 0;
+}
+
 void ScreenCapturerWin::RequestStop() {
   if (running_.exchange(false)) NotifyPrivacyCapture(false);
   virtual_display_.RequestCancel();

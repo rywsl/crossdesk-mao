@@ -169,7 +169,11 @@ bool LaunchOwner(bool privacy, Handle& child, std::string* error) {
   const auto parameters = BuildVddOwnerRundll32Parameters(
       module, GetCurrentProcessId(), privacy);
   SHELLEXECUTEINFOW info{sizeof(info)};
-  info.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
+  // Keep the elevation consent visible to the interactive MAO user. The MAO
+  // Web flow owns the action and reports a decline through its error surface,
+  // so suppressing the UAC dialog would turn an actionable consent into a
+  // misleading broker timeout.
+  info.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC;
   info.lpVerb = L"runas";
   info.lpFile = rundll32.c_str();
   info.lpParameters = parameters.c_str();

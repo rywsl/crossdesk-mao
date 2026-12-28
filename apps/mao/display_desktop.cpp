@@ -13,6 +13,7 @@
 
 #include <libyuv.h>
 #include "../desktop/src/log/rd_log.h"
+#include "../desktop/src/platform/windows/virtual_display/vdd_display.h"
 
 namespace crossdesk::mao {
 namespace {
@@ -35,6 +36,23 @@ std::string SafeLabel(std::string value) {
   return value;
 }
 
+bool IsVirtualDisplay(const DisplayInfo& display) {
+  if (display.name.find("Virtual") != std::string::npos ||
+      display.name.find("virtual") != std::string::npos ||
+      display.name == kCrossDeskVirtualDisplayName) return true;
+  if (display.name.empty()) return false;
+  const int size = MultiByteToWideChar(CP_UTF8, 0, display.name.data(),
+                                       static_cast<int>(display.name.size()), nullptr, 0);
+  if (size <= 0) return false;
+  std::wstring name(static_cast<std::size_t>(size), L'\0');
+  MultiByteToWideChar(CP_UTF8, 0, display.name.data(),
+                      static_cast<int>(display.name.size()), name.data(), size);
+  if (::crossdesk::IsVddDisplayDevice(name)) return true;
+  if (name.rfind(L"\\\\.\\", 0) != 0)
+    return ::crossdesk::IsVddDisplayDevice(L"\\\\.\\" + name);
+  return false;
+}
+
 }  // namespace
 
 std::string WindowsDesktop::Hex(std::uint64_t value) {
@@ -45,9 +63,7 @@ std::string WindowsDesktop::Hex(std::uint64_t value) {
 
 std::string WindowsDesktop::DisplayKey(const DisplayInfo& display, std::size_t index,
                                        const std::string& session_key) {
-  const bool virtual_display = display.name.find("Virtual") != std::string::npos ||
-                               display.name.find("virtual") != std::string::npos ||
-                               display.name == kCrossDeskVirtualDisplayName;
+  const bool virtual_display = IsVirtualDisplay(display);
   std::ostringstream value;
   if (virtual_display || display.name.empty()) {
     // Virtual outputs often have no durable device identity. Scope the key to
@@ -125,11 +141,7 @@ void WindowsDesktop::RebuildDisplays() {
     DisplayDescriptor descriptor;
     descriptor.key = DisplayKey(display, index, session_key_);
     descriptor.label = SafeLabel(display.name);
-    descriptor.kind = display.name.find("Virtual") != std::string::npos ||
-                              display.name.find("virtual") != std::string::npos ||
-                              display.name == kCrossDeskVirtualDisplayName
-                          ? "virtual"
-                          : "physical";
+    descriptor.kind = IsVirtualDisplay(display) ? "virtual" : "physical";
     descriptor.primary = display.is_primary;
     descriptor.left = display.left;
     descriptor.top = display.top;
@@ -250,9 +262,32 @@ Json WindowsDesktop::Capture() {
 
 Json WindowsDesktop::Preview(const std::string& key) {
   const int previous = display_index_;
+  const auto found = std::find_if(displays_.begin(), displays_.end(),
+                                  [&](const auto& item) { return item.key == key; });
+  if (found == displays_.end()) throw std::runtime_error("DISPLAY_NOT_FOUND");
+  const int expected_width = found->width;
+  const int expected_height = found->height;
   try {
     Select(key);
-    auto result = Capture();
+    Json result;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    for (;;) {
+      result = Capture();
+      const int width = result.value("width", 0);
+      const int height = result.value("height", 0);
+      if ((expected_width <= 0 || expected_height <= 0) ||
+          (width == expected_width && height == expected_height)) break;
+      {
+        std::lock_guard lock(mutex_);
+        frame_.clear();
+        frame_width_ = 0;
+        frame_height_ = 0;
+      }
+      frame_ready_.notify_all();
+      if (std::chrono::steady_clock::now() >= deadline)
+        throw std::runtime_error("capture_display_mismatch");
+      std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
     RestoreDisplay(previous);
     return result;
   } catch (...) {
@@ -274,6 +309,18 @@ bool WindowsDesktop::CreateVirtualDisplay(int width, int height, std::string* er
   }
   auto settings = ::crossdesk::ResolveVirtualDisplaySettings(false);
   settings.mode = ::crossdesk::VirtualDisplayMode{width, height};
+  // A live 2560x1440 stream converts every NV12 frame to BGRX on the host.
+  // Provisioning a VDD can take several seconds, so keep the existing desktop
+  // session responsive without paying the normal 30 fps conversion cost.
+  struct CaptureRateGuard {
+    ScreenCapturer* capturer;
+    explicit CaptureRateGuard(ScreenCapturer* value) : capturer(value) {
+      if (capturer) capturer->SetCaptureFrameRate(5);
+    }
+    ~CaptureRateGuard() {
+      if (capturer) capturer->SetCaptureFrameRate(30);
+    }
+  } capture_rate_guard(capturer_.get());
   virtual_display_.PrepareAcquire();
   if (!virtual_display_.Acquire(settings, error, false)) {
     if (error && error->empty()) *error = "vdd_acquire_failed";
@@ -281,16 +328,24 @@ bool WindowsDesktop::CreateVirtualDisplay(int width, int height, std::string* er
              error && !error->empty() ? *error : "vdd_acquire_failed");
     return false;
   }
-  RefreshDisplays();
-  const auto exists = std::any_of(displays_.begin(), displays_.end(), [](const auto& item) {
-    return item.kind == "virtual";
-  });
-  if (!exists) {
-    if (error) *error = "virtual_display_not_visible";
-    LOG_WARN("MAO VDD: provisioner completed but no virtual display is visible");
-    return false;
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+  bool backend_refreshed = false;
+  for (;;) {
+    if (capturer_->RefreshDisplayTopology() == 0) {
+      backend_refreshed = true;
+      RefreshDisplays();
+      const auto exists = std::any_of(displays_.begin(), displays_.end(), [](const auto& item) {
+        return item.kind == "virtual";
+      });
+      if (exists) return true;
+    }
+    if (std::chrono::steady_clock::now() >= deadline) break;
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
   }
-  return true;
+  if (error) *error = backend_refreshed ? "virtual_display_not_visible"
+                                       : "virtual_display_backend_refresh_failed";
+  LOG_WARN("MAO VDD: virtual display was not visible after bounded topology refresh");
+  return false;
 }
 
 bool WindowsDesktop::Input(const RemoteAction& action) {

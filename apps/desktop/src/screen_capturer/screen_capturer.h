@@ -65,6 +65,9 @@ class ScreenCapturer {
   virtual void SetCaptureFrameRate(int fps) {}
   // Name with static lifetime for the active capture backend, or empty if unknown.
   virtual const char* CaptureMethod() const { return ""; }
+  // Rebuild the active backend and publish all currently attached displays.
+  // This is appended to preserve existing plugin vtable slots.
+  virtual int RefreshDisplayTopology() { return -1; }
 };
 }  // namespace crossdesk
 #endif

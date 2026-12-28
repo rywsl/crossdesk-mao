@@ -1,0 +1,55 @@
+import unittest
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+class DisplayTopologyRefreshTest(unittest.TestCase):
+    def test_vdd_creation_rebuilds_capture_backend_before_listing(self):
+        display = (ROOT / "apps/mao/display_desktop.cpp").read_text(encoding="utf8")
+        create = display[display.index("bool WindowsDesktop::CreateVirtualDisplay") :]
+        self.assertIn("capturer_->RefreshDisplayTopology()", create)
+        self.assertLess(create.index("capturer_->RefreshDisplayTopology()"),
+                        create.index("RefreshDisplays();"))
+        self.assertIn("std::chrono::seconds(10)", create)
+        self.assertIn("std::chrono::milliseconds(200)", create)
+        self.assertIn("virtual_display_backend_refresh_failed", create)
+        self.assertIn("item.kind == \"virtual\"", create)
+
+    def test_windows_backend_refresh_restarts_and_republishes_all_displays(self):
+        backend = (
+            ROOT
+            / "apps/desktop/src/platform/windows/screen_capturer/screen_capturer_win.cpp"
+        ).read_text(encoding="utf8")
+        refresh = backend[backend.index("int ScreenCapturerWin::RefreshDisplayTopology") :]
+        self.assertIn("Stop()", refresh)
+        self.assertIn("Start(show_cursor)", refresh)
+        self.assertIn("BuildCanonicalFromImpl(std::move(current))", refresh)
+        self.assertIn("SwitchTo(next_monitor)", refresh)
+
+    def test_vdd_topology_replays_physical_paths_before_client_ack(self):
+        display = (ROOT / "apps/desktop/src/platform/windows/virtual_display/vdd_display.cpp").read_text(
+            encoding="utf8"
+        )
+        self.assertIn("CapturePhysicalTopology()", display)
+        self.assertIn("QDC_ALL_PATHS | QDC_VIRTUAL_MODE_AWARE", display)
+        self.assertIn("DISPLAYCONFIG_PATH_CLONE_GROUP_INVALID", display)
+        self.assertIn("SetDisplayConfig(", display)
+        self.assertIn("active_paths.size()", display)
+        create = display[display.index("bool VddDisplay::Create") :]
+        self.assertLess(create.index("ActivateIndependentVddPath"), create.index("arrived(instance_)"))
+        self.assertIn("vdd_physical_topology_verify_failed", display)
+
+    def test_virtual_displays_are_classified_and_preview_waits_for_matching_frame(self):
+        display = (ROOT / "apps/mao/display_desktop.cpp").read_text(encoding="utf8")
+        self.assertIn("IsVddDisplayDevice", display)
+        self.assertIn('descriptor.kind = IsVirtualDisplay(display) ? "virtual" : "physical"', display)
+        preview = display[display.index("Json WindowsDesktop::Preview") :]
+        self.assertIn("expected_width", preview)
+        self.assertIn("capture_display_mismatch", preview)
+        self.assertIn("std::chrono::milliseconds(50)", preview)
+
+
+if __name__ == "__main__":
+    unittest.main()
