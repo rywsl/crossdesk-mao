@@ -286,6 +286,7 @@ static std::string SafeSelectionError(const std::runtime_error& error) {
 #endif
 
 #ifdef _WIN32
+#if !defined(MAO_TEST_WINDOW)
 static Json DisplayInventory(const WindowsDesktop& desktop) {
   Json displays = Json::array();
   for (const auto& display : desktop.displays()) {
@@ -310,7 +311,7 @@ static int RunDisplayHost() {
   Session session(config);
   ApplicationBroker applications(config.value("applications", Json::object()), {},
                                  RequestParentApplicationProvider);
-  WindowsDesktop desktop;
+  WindowsDesktop desktop(config.at("session").get<std::string>());
   std::mutex lock;
   std::atomic<bool> done{false};
   std::atomic<bool> selected{false};
@@ -375,6 +376,21 @@ static int RunDisplayHost() {
                        {"targetScope", "display"}, {"windowTargets", false},
                        {"displayRevision", desktop.revision()},
                        {"displays", DisplayInventory(desktop)}};
+            } else if (op == "preview_display") {
+              Require(msg.contains("displayKey") && msg.at("displayKey").is_string(),
+                      "display_key_required");
+              Require(!msg.contains("displayRevision") ||
+                          msg.at("displayRevision") == desktop.revision(),
+                      "display_revision_stale");
+              Require(!session.active(), "preview_control_busy");
+              desktop.Select(msg.at("displayKey").get<std::string>());
+              reply = desktop.Capture();
+              reply["mode"] = "display_preview";
+              reply["targetScope"] = "display";
+              reply["windowTargets"] = false;
+              reply["displayKey"] = msg.at("displayKey");
+              reply["displayRevision"] = desktop.revision();
+              reply["readonly"] = true;
             } else if (op == "select_display" || op == "attach_display" || op == "select") {
               Require(msg.contains("displayKey") && msg.at("displayKey").is_string(),
                       "display_key_required");
@@ -449,6 +465,7 @@ static int RunDisplayHost() {
   watchdog.join();
   return desktop.Release() ? 0 : 2;
 }
+#endif
 
 static int Run() {
 #if !defined(MAO_TEST_WINDOW)

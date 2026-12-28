@@ -44,6 +44,15 @@ def main():
         listed = receive(host)
         assert listed["ok"] and listed["displayRevision"] == bound["displayRevision"]
         assert listed["displays"] == bound["displays"]
+        if listed["displays"]:
+            preview_key = listed["displays"][0]["key"]
+            send(host, {"op": "preview_display", "session": session, "target": target,
+                        "epoch": listed["epoch"], "displayKey": preview_key,
+                        "displayRevision": listed["displayRevision"]})
+            preview = receive(host)
+            assert preview["ok"] and preview["mode"] == "display_preview"
+            assert preview["targetScope"] == "display" and preview["readonly"] is True
+            assert preview["displayKey"] == preview_key
 
         send(host, {"op": "revoke", "session": session, "target": target, "epoch": bound["epoch"]})
         revoked = receive(host)

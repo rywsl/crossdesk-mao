@@ -34,7 +34,10 @@ struct DisplayDescriptor {
 // handles inside the host process. The parent only sees opaque display keys.
 class WindowsDesktop {
  public:
-  WindowsDesktop();
+  // |session_key| is only used for displays that do not expose a stable
+  // platform identity, such as a virtual display. Physical display keys do
+  // not include geometry, primary state or enumeration order.
+  explicit WindowsDesktop(std::string session_key = {});
   ~WindowsDesktop();
 
   WindowsDesktop(const WindowsDesktop&) = delete;
@@ -54,7 +57,8 @@ class WindowsDesktop {
                const char* stream_id,
                const MiniRtcNativeVideoFrame* native_frame);
   void RebuildDisplays();
-  static std::string DisplayKey(const DisplayInfo& display, std::size_t index);
+  static std::string DisplayKey(const DisplayInfo& display, std::size_t index,
+                                const std::string& session_key);
   static std::string Hex(std::uint64_t value);
   static std::string Base64(const unsigned char* data, std::size_t size);
 
@@ -63,6 +67,7 @@ class WindowsDesktop {
   std::unique_ptr<KeyboardCapturer> keyboard_;
   std::vector<DisplayInfo> native_displays_;
   std::vector<DisplayDescriptor> displays_;
+  std::string session_key_;
   std::string revision_;
   int display_index_ = -1;
   mutable std::mutex mutex_;

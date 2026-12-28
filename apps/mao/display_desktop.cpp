@@ -9,6 +9,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <thread>
+#include <utility>
 
 #include <libyuv.h>
 
@@ -41,11 +42,24 @@ std::string WindowsDesktop::Hex(std::uint64_t value) {
   return output.str();
 }
 
-std::string WindowsDesktop::DisplayKey(const DisplayInfo& display, std::size_t index) {
+std::string WindowsDesktop::DisplayKey(const DisplayInfo& display, std::size_t index,
+                                       const std::string& session_key) {
+  const bool virtual_display = display.name.find("Virtual") != std::string::npos ||
+                               display.name.find("virtual") != std::string::npos ||
+                               display.name == kCrossDeskVirtualDisplayName;
   std::ostringstream value;
-  value << display.name << '\n' << display.left << ',' << display.top << ','
-        << display.right << ',' << display.bottom << ',' << display.is_primary << '\n'
-        << index;
+  if (virtual_display || display.name.empty()) {
+    // Virtual outputs often have no durable device identity. Scope the key to
+    // this host session so a later topology cannot accidentally inherit the
+    // capability. The index only disambiguates duplicate virtual outputs in
+    // the same session.
+    value << "session\n" << session_key << '\n' << display.name << '\n' << index;
+  } else {
+    // The backend's device name is the only stable identity available through
+    // DisplayInfo. Geometry, primary state and enumeration order are topology
+    // attributes and must not invalidate the key.
+    value << "device\n" << display.name;
+  }
   return "display-" + Hex(Fnv1a(value.str()));
 }
 
@@ -66,7 +80,8 @@ std::string WindowsDesktop::Base64(const unsigned char* data, std::size_t size) 
   return result;
 }
 
-WindowsDesktop::WindowsDesktop() {
+WindowsDesktop::WindowsDesktop(std::string session_key)
+    : session_key_(std::move(session_key)) {
   capturer_ = std::unique_ptr<ScreenCapturer>(ScreenCapturerFactory().Create());
   if (!capturer_) throw std::runtime_error("screen_capture_unavailable");
   const auto callback = [this](unsigned char* data, int size, int width, int height,
@@ -106,7 +121,7 @@ void WindowsDesktop::RebuildDisplays() {
   for (std::size_t index = 0; index < native_displays_.size(); ++index) {
     const auto& display = native_displays_[index];
     DisplayDescriptor descriptor;
-    descriptor.key = DisplayKey(display, index);
+    descriptor.key = DisplayKey(display, index, session_key_);
     descriptor.label = SafeLabel(display.name);
     descriptor.kind = display.name.find("Virtual") != std::string::npos ||
                               display.name.find("virtual") != std::string::npos ||
