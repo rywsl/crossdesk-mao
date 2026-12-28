@@ -127,22 +127,22 @@ jobs:
             if [[ -n "$IMP" ]]; then cp "$IMP" "$OUT/mao-crossdesk.lib"; fi
             HELPER=$(find build -type f -name 'crossdesk_session_helper.exe' -print -quit)
             test -n "$HELPER"
-            cp "$HELPER" "$OUT/crossdesk_session_helper.exe"
-            mkdir -p "$OUT/vdd/x64" "$OUT/vdd/ARM64"
+            mkdir -p "$OUT/runtime/vdd/x64" "$OUT/runtime/vdd/ARM64"
+            cp "$HELPER" "$OUT/runtime/crossdesk_session_helper.exe"
             for arch in x64 ARM64; do
               for file in MttVDD.inf MttVDD.cat MttVDD.dll; do
                 test -f "apps/desktop/resources/windows/vdd/$arch/$file"
-                cp "apps/desktop/resources/windows/vdd/$arch/$file" "$OUT/vdd/$arch/$file"
+                cp "apps/desktop/resources/windows/vdd/$arch/$file" "$OUT/runtime/vdd/$arch/$file"
               done
             done
-            cp apps/desktop/resources/windows/vdd/LICENSE.txt "$OUT/vdd/LICENSE.txt"
+            cp apps/desktop/resources/windows/vdd/LICENSE.txt "$OUT/runtime/vdd/LICENSE.txt"
           fi
           cp include/mao_crossdesk.h "$OUT/include/mao_crossdesk.h"
           # Windows SignPath runs after this package is uploaded. Linux remains
           # checksum and provenance protected because no public code-signing CA
           # is bundled with GitHub-hosted runners.
           if [[ "${{ matrix.platform }}" == windows ]]; then
-            RUNTIME=',"runtime":{"helper":"crossdesk_session_helper.exe","vdd":"vdd"}'
+            RUNTIME=',"runtime":{"helper":"runtime/crossdesk_session_helper.exe","vdd":"runtime/vdd"}'
           else
             RUNTIME=''
           fi
