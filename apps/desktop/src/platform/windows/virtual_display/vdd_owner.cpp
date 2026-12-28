@@ -60,7 +60,7 @@ std::filesystem::path SystemRundll32Path() {
 std::wstring BuildVddOwnerRundll32Parameters(
     const std::filesystem::path& module, DWORD owner, bool privacy) {
   if (module.empty() || !owner) return {};
-  return L"\"" + module.wstring() + L"\",CrossDeskVddOwner --vdd-owner " +
+  return L"\"" + module.wstring() + L"\",MaoDesktopControlVddOwner --vdd-owner " +
          std::to_wstring(owner) + (privacy ? L" privacy" : L" headless");
 }
 

@@ -5,11 +5,11 @@ The JSON-lines executable remains a development and acceptance adapter only.
 
 | Platform | Library |
 | --- | --- |
-| Windows | `mao-crossdesk.dll` plus `mao-crossdesk.lib` |
-| macOS | `mao-crossdesk.dylib` |
-| Linux | `libmao-crossdesk.so` |
+| Windows | `mao-desktop-control.dll` plus `mao-desktop-control.lib` |
+| macOS | `mao-desktop-control.dylib` |
+| Linux | `libmao-desktop-control.so` |
 
-The library release includes `include/mao_crossdesk.h`, a release manifest and
+The library release includes `include/mao_desktop_control.h`, a release manifest and
 `SHA256SUMS`. GitHub Actions emits build-provenance attestations. Windows
 Authenticode and macOS Developer ID signing run only when the repository
 credentials are configured. An unsigned candidate remains explicitly marked
@@ -17,14 +17,14 @@ credentials are configured. An unsigned candidate remains explicitly marked
 
 Windows library packages also include the complete signed VDD payload under
 `runtime/vdd/x64` and `runtime/vdd/ARM64`, including the INF, catalog, UMDF
-binary and license. MAO loads `mao-crossdesk.dll` as the primary entry point
+binary and license. MAO loads `mao-desktop-control.dll` as the primary entry point
 and resolves these files beside the DLL or under its `runtime` directory when
-enabling Windows virtual-display capability. Elevation uses the DLL's `CrossDeskVddOwner` entrypoint through
+enabling Windows virtual-display capability. Elevation uses the DLL's `MaoDesktopControlVddOwner` entrypoint through
 the system `rundll32.exe`, so the package has no session-helper executable.
 
-The C ABI is intentionally small. `mao_crossdesk_create` accepts a trusted JSON
-bind object, `mao_crossdesk_request` accepts one bounded JSON operation, and
-`mao_crossdesk_free_response` plus `mao_crossdesk_destroy` release library-owned
+The C ABI is intentionally small. `mao_desktop_control_create` accepts a trusted JSON
+bind object, `mao_desktop_control_request` accepts one bounded JSON operation, and
+`mao_desktop_control_free_response` plus `mao_desktop_control_destroy` release library-owned
 memory. The ABI never exposes HWND, PID, process titles or window selection.
 
 Build the MAO component separately from the desktop GUI. The target links the fork's existing CrossDesk wire implementation. It does not require Slint, a public directory, a listener or a saved profile. Windows, macOS and Linux use the existing CrossDesk screen-capture and input backends through a GUI-free host adapter. The MAO host exposes display-scoped capabilities. It never selects or authorizes an application window.
@@ -84,8 +84,8 @@ On a target Windows, macOS or Linux host, the script uses the native `xmake` `ma
 
 ```sh
 python apps/mao/stage_release.py build/mao/releases --version 0.1.0-rc.1 --sequence 1 \
-  --platform win32 --arch x64 --binary build/mao/mao-crossdesk.dll \
-  --expires 2027-01-31T00:00:00Z --download-url https://github.com/example/crossdesk-mao/releases/download/mao-v0.1.0-rc.1/mao-crossdesk.dll
+  --platform win32 --arch x64 --binary build/mao/mao-desktop-control.dll \
+  --expires 2027-01-31T00:00:00Z --download-url https://github.com/example/crossdesk-mao/releases/download/mao-v0.1.0-rc.1/mao-desktop-control.dll
 ```
 
 The stage checks imports or native dependencies and includes corresponding source plus notices. A library candidate records its ABI and is validated by the CI smoke target `mao-crossdesk-library-smoke`. The development host adapter can still run its offline preflight when `--artifact-kind host` is selected. The test executable and credentials are excluded from the production artifact. The version directory contains the dynamic library, source-and-notices.zip, canonical manifest bytes, `publication.json` and an unsigned envelope template. `publication.json` records the S3/COS/HTTPS provider and explicit `signature.status` and `uploadReceipt.status` fields. An unsigned candidate keeps both states at `missing` and can never be `ready`. Keep signing and publication separate. If the binary receives an OS signature, recompute size and SHA-256 before signing the manifest. Use an Ed25519 signature over the final manifest, then provide MAO with the manifest object, Base64 signature and HTTPS download URL. The optional `--fallback` accepts an explicitly approved prior library digest. A candidate alone cannot authorize activation.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-#include "mao_crossdesk.h"
+#include "mao_desktop_control.h"
 #include "session.h"
 #if defined(_WIN32)
 #include "display_desktop.h"
@@ -233,7 +233,7 @@ const char* Allocate(std::string value) {
 
 extern "C" {
 
-MAO_CROSSDESK_API mao_crossdesk_handle mao_crossdesk_create(const char* bind_json) {
+MAO_DESKTOP_CONTROL_API mao_desktop_control_handle mao_desktop_control_create(const char* bind_json) {
   if (!bind_json || std::strlen(bind_json) > kMaxJsonBytes) return nullptr;
   try {
     auto bind = Json::parse(bind_json);
@@ -243,7 +243,7 @@ MAO_CROSSDESK_API mao_crossdesk_handle mao_crossdesk_create(const char* bind_jso
   }
 }
 
-MAO_CROSSDESK_API const char* mao_crossdesk_request(mao_crossdesk_handle handle,
+MAO_DESKTOP_CONTROL_API const char* mao_desktop_control_request(mao_desktop_control_handle handle,
                                                      const char* request_json) {
   if (!handle || !request_json || std::strlen(request_json) > kMaxJsonBytes)
     return Allocate(ErrorJson("invalid_request"));
@@ -257,11 +257,11 @@ MAO_CROSSDESK_API const char* mao_crossdesk_request(mao_crossdesk_handle handle,
   }
 }
 
-MAO_CROSSDESK_API void mao_crossdesk_free_response(const char* response) {
+MAO_DESKTOP_CONTROL_API void mao_desktop_control_free_response(const char* response) {
   delete[] response;
 }
 
-MAO_CROSSDESK_API void mao_crossdesk_destroy(mao_crossdesk_handle handle) {
+MAO_DESKTOP_CONTROL_API void mao_desktop_control_destroy(mao_desktop_control_handle handle) {
   delete static_cast<Core*>(handle);
 }
 
@@ -269,7 +269,7 @@ MAO_CROSSDESK_API void mao_crossdesk_destroy(mao_crossdesk_handle handle) {
 // rundll32.exe invokes this entrypoint in an elevated process. The command
 // line is deliberately narrow so the elevated broker can only serve the
 // unelevated MAO process that requested the lease.
-MAO_CROSSDESK_API void CALLBACK CrossDeskVddOwner(HWND, HINSTANCE, LPSTR command,
+MAO_DESKTOP_CONTROL_API void CALLBACK MaoDesktopControlVddOwner(HWND, HINSTANCE, LPSTR command,
                                                   int) {
   DWORD owner = 0;
   bool privacy = false;

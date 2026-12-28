@@ -17,7 +17,7 @@ bool ParseVddOwnerCommand(const char* command, DWORD* owner,
 // process image path.
 std::filesystem::path SystemRundll32Path();
 
-// Build the rundll32 command line for CrossDeskVddOwner.
+// Build the rundll32 command line for MaoDesktopControlVddOwner.
 std::wstring BuildVddOwnerRundll32Parameters(
     const std::filesystem::path& module, DWORD owner, bool privacy);
 
