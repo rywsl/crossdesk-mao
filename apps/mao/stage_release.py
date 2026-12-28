@@ -3,7 +3,8 @@
 This tool stages only. It never signs or uploads. A matching dynamic library can be built
 locally on Windows, macOS or Linux, or a prebuilt host can be supplied with
 ``--binary`` from an xmake/CI build. Every platform emits the same manifest,
-source-and-notices archive, digest and offline ``--self-test`` receipt.
+source-and-notices archive and digest. Windows library candidates additionally
+carry the session helper and both signed VDD architecture payloads.
 """
 import argparse
 import hashlib
@@ -87,6 +88,13 @@ def artifact_name(platform_name, kind="library"):
             "linux": "libmao-crossdesk.so"}[platform_name]
 
 
+WINDOWS_VDD_FILES = (
+    "x64/MttVDD.inf", "x64/MttVDD.cat", "x64/MttVDD.dll",
+    "ARM64/MttVDD.inf", "ARM64/MttVDD.cat", "ARM64/MttVDD.dll",
+    "LICENSE.txt",
+)
+
+
 def dependency_receipt(binary, platform_name):
     if platform_name == "win32":
         objdump = shutil.which("objdump")
@@ -122,12 +130,37 @@ def build_native_host(platform_name, arch, kind="library"):
         "--CROSSDESK_BUILD_DESKTOP=n", "--CROSSDESK_BUILD_CLI=n", "--CROSSDESK_BUILD_MAO=y")
     target = "mao-crossdesk-library" if kind == "library" else "mao-crossdesk-host"
     run(xmake, "build", target)
+    helper = None
+    if platform_name == "win32" and kind == "library":
+        run(xmake, "build", "crossdesk_session_helper")
+        helper_candidates = sorted((item for item in (ROOT / "build").rglob("crossdesk_session_helper.exe")
+                                    if item.stat().st_mtime >= started),
+                                   key=lambda item: item.stat().st_mtime, reverse=True)
+        require(helper_candidates, "xmake did not produce crossdesk_session_helper.exe")
+        helper = helper_candidates[0]
     expected = artifact_name(platform_name, kind)
     candidates = sorted((item for item in (ROOT / "build").rglob(expected)
                          if item.stat().st_mtime >= started),
                         key=lambda item: item.stat().st_mtime, reverse=True)
     require(candidates, f"xmake did not produce {expected}")
-    return candidates[0], xmake
+    return candidates[0], xmake, helper
+
+
+def stage_windows_runtime(stage, helper=None, vdd_root=None):
+    """Copy the Windows-only helper and both signed VDD architectures."""
+    require(helper is not None and helper.is_file(),
+            "Windows MAO library releases require crossdesk_session_helper.exe")
+    runtime = stage / "runtime"
+    runtime.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(helper, runtime / "crossdesk_session_helper.exe")
+    source = (vdd_root or (ROOT / "apps/desktop/resources/windows/vdd")).resolve()
+    for relative in WINDOWS_VDD_FILES:
+        source_file = source / Path(relative)
+        require(source_file.is_file(), f"Missing Windows VDD runtime file: {relative}")
+        target = runtime / "vdd" / Path(relative)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source_file, target)
+    return runtime
 
 
 def validate_download_url(value):
@@ -196,12 +229,13 @@ def main():
     require(supplied is None or supplied.is_file(), "Binary does not exist")
     compiler = None
     builder = None
+    helper = None
     flags = []
     build_mode = "prebuilt"
     if supplied is None:
         require(platform_name == current_platform(), "Cross-platform staging requires --binary from the target host")
         if shutil.which("xmake"):
-            supplied, builder = build_native_host(platform_name, arch, artifact_kind)
+            supplied, builder, helper = build_native_host(platform_name, arch, artifact_kind)
             build_mode = "xmake-native"
         else:
             require(artifact_kind == "host" and platform_name == "win32",
@@ -226,6 +260,9 @@ def main():
                      "-Ibuild/mao/include", "-Ilibs/wire/include", "apps/mao/host.cpp",
                      "libs/wire/src/remote_action.cpp", "-lcrypt32", "-lgdi32", "-luser32", "-lshell32"]
             run(compiler, *flags, "-o", target, cwd=source)
+        runtime = None
+        if artifact_kind == "library" and platform_name == "win32":
+            runtime = stage_windows_runtime(stage, helper)
         if artifact_kind == "host":
             preflight = json.loads(run(target, "--self-test"))
             require(preflight == {"component": "host", "protocol": PROTOCOL, "probe": 1, "input": False},
@@ -250,6 +287,11 @@ def main():
                     "digest": digest(target), "channel": channel}
         if artifact_kind == "library":
             manifest["abi"] = "mao-crossdesk/1"
+            if runtime is not None:
+                manifest["runtime"] = {
+                    "helper": "runtime/crossdesk_session_helper.exe",
+                    "vdd": "runtime/vdd",
+                }
         (stage / "manifest.unsigned.json").write_bytes(
             json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode())
         with zipfile.ZipFile(stage / "source-and-notices.zip", "x", zipfile.ZIP_DEFLATED) as archive:
@@ -281,6 +323,8 @@ def main():
             "missing": missing,
             "note": "The manifest still requires an Ed25519 signature over manifest.unsigned.json before activation.",
         }
+        if artifact_kind == "library" and platform_name == "win32":
+            publication["runtimeFiles"] = list(WINDOWS_RUNTIME_FILES)
         (stage / "publication.json").write_text(json.dumps(publication, indent=2), encoding="utf8")
         (stage / "manifest-envelope.template.json").write_text(json.dumps({
             "manifest": manifest, "signature": "<base64-ed25519-signature>", "url": download_url or "<https-download-url>",

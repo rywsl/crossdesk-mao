@@ -15,6 +15,13 @@ Authenticode and macOS Developer ID signing run only when the repository
 credentials are configured. An unsigned candidate remains explicitly marked
 `unsigned` and is not a production-ready release.
 
+Windows library packages also include `crossdesk_session_helper.exe` and the
+complete signed VDD payload under `vdd/x64` and `vdd/ARM64`, including the INF,
+catalog, UMDF binary and license. The helper is a runtime assistant used for
+VDD/session operations. MAO still loads `mao-crossdesk.dll` as the primary
+entry point and must keep these files beside the DLL when enabling Windows
+virtual-display capability.
+
 The C ABI is intentionally small. `mao_crossdesk_create` accepts a trusted JSON
 bind object, `mao_crossdesk_request` accepts one bounded JSON operation, and
 `mao_crossdesk_free_response` plus `mao_crossdesk_destroy` release library-owned

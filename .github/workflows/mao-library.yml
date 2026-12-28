@@ -125,14 +125,30 @@ jobs:
           if [[ "${{ matrix.platform }}" == windows ]]; then
             IMP=$(find build -type f -name 'mao-crossdesk.lib' -print -quit || true)
             if [[ -n "$IMP" ]]; then cp "$IMP" "$OUT/mao-crossdesk.lib"; fi
+            HELPER=$(find build -type f -name 'crossdesk_session_helper.exe' -print -quit)
+            test -n "$HELPER"
+            cp "$HELPER" "$OUT/crossdesk_session_helper.exe"
+            mkdir -p "$OUT/vdd/x64" "$OUT/vdd/ARM64"
+            for arch in x64 ARM64; do
+              for file in MttVDD.inf MttVDD.cat MttVDD.dll; do
+                test -f "apps/desktop/resources/windows/vdd/$arch/$file"
+                cp "apps/desktop/resources/windows/vdd/$arch/$file" "$OUT/vdd/$arch/$file"
+              done
+            done
+            cp apps/desktop/resources/windows/vdd/LICENSE.txt "$OUT/vdd/LICENSE.txt"
           fi
           cp include/mao_crossdesk.h "$OUT/include/mao_crossdesk.h"
           # Windows SignPath runs after this package is uploaded. Linux remains
           # checksum and provenance protected because no public code-signing CA
           # is bundled with GitHub-hosted runners.
-          printf '{"component":"library","abi":"mao-crossdesk/1","platform":"%s","arch":"%s","version":"%s","signingStatus":"%s"}\n' \
-            '${{ matrix.platform }}' '${{ matrix.arch }}' "$VERSION" "$SIGNING_STATUS" > "$OUT/release-manifest.json"
-          (cd "$OUT" && sha256sum * include/* > SHA256SUMS 2>/dev/null || shasum -a 256 * include/* > SHA256SUMS)
+          if [[ "${{ matrix.platform }}" == windows ]]; then
+            RUNTIME=',"runtime":{"helper":"crossdesk_session_helper.exe","vdd":"vdd"}'
+          else
+            RUNTIME=''
+          fi
+          printf '{"component":"library","abi":"mao-crossdesk/1","platform":"%s","arch":"%s","version":"%s","signingStatus":"%s"%s}\n' \
+            '${{ matrix.platform }}' '${{ matrix.arch }}' "$VERSION" "$SIGNING_STATUS" "$RUNTIME" > "$OUT/release-manifest.json"
+          (cd "$OUT" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS 2>/dev/null || find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 shasum -a 256 > SHA256SUMS)
           git archive --format=tar.gz --prefix="crossdesk-mao-${VERSION}/" HEAD > "$OUT/crossdesk-mao-source.tar.gz"
           echo "path=$OUT" >> "$GITHUB_OUTPUT"
 

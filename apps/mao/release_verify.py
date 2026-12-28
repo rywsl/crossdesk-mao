@@ -13,6 +13,13 @@ from windows_process import WINDOWLESS_SUBPROCESS_KWARGS
 
 PROTOCOL = "mao.crossdesk.local/1"
 
+WINDOWS_RUNTIME_FILES = (
+    "runtime/crossdesk_session_helper.exe",
+    "runtime/vdd/x64/MttVDD.inf", "runtime/vdd/x64/MttVDD.cat", "runtime/vdd/x64/MttVDD.dll",
+    "runtime/vdd/ARM64/MttVDD.inf", "runtime/vdd/ARM64/MttVDD.cat", "runtime/vdd/ARM64/MttVDD.dll",
+    "runtime/vdd/LICENSE.txt",
+)
+
 
 def fail(message: str) -> None:
     raise ValueError(message)
@@ -89,12 +96,24 @@ def verify(root: Path) -> dict:
     actual_digest = digest(binary)
     if manifest["digest"] != actual_digest or manifest["size"] != binary.stat().st_size:
         fail("manifest does not match the staged artifact")
+    if manifest["component"] == "library" and manifest["platform"] == "win32":
+        runtime = manifest.get("runtime")
+        if runtime != {"helper": "runtime/crossdesk_session_helper.exe", "vdd": "runtime/vdd"}:
+            fail("Windows library runtime manifest is invalid")
+        for relative in WINDOWS_RUNTIME_FILES:
+            path = root / relative
+            if not path.is_file() or path.stat().st_size == 0:
+                fail(f"Windows MAO runtime file is missing: {relative}")
     if not source_archive.is_file() or source_archive.stat().st_size == 0:
         fail("source archive is missing")
     with zipfile.ZipFile(source_archive) as archive:
         names = set(archive.namelist())
         if "build.json" not in names or "LICENSE" not in names:
             fail("source archive is missing build receipt or license")
+    if manifest["component"] == "library" and manifest["platform"] == "win32":
+        for relative in WINDOWS_RUNTIME_FILES:
+            if relative not in publication.get("runtimeFiles", WINDOWS_RUNTIME_FILES):
+                fail("Windows publication runtime file list is incomplete")
     if not envelope_path.is_file():
         fail("manifest envelope template is missing")
     envelope = json.loads(envelope_path.read_text(encoding="utf8"))
