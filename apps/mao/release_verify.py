@@ -144,7 +144,10 @@ def verify(root: Path) -> dict:
         forbidden = ("onnxruntime", "microsoft.ml", "cuda", "directml", "coreml")
         if any(any(token in str(item).lower() for token in forbidden) for item in dependencies):
             fail("single-DLL release has an external ONNX Runtime/provider dependency")
-        verify_dynamic_dependencies(binary, manifest["platform"])
+        platform = {"windows": "win32", "macos": "darwin"}.get(
+            manifest["platform"], manifest["platform"]
+        )
+        verify_dynamic_dependencies(binary, platform)
     if manifest["component"] == "library" and "runtime" in manifest:
         fail("single-DLL library must not publish runtime sidecars")
     if not source_archive.is_file() or source_archive.stat().st_size == 0:
