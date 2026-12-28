@@ -58,6 +58,37 @@ def stage_dependency_archives(build: Path, install: Path, ignored_names: set[str
         shutil.copy2(path, target)
 
 
+def load_reusable_receipt(output: Path) -> dict:
+    receipt_path = output / "ort-static.json"
+    if not receipt_path.is_file():
+        raise SystemExit(f"reusable ORT receipt is missing: {receipt_path}")
+    try:
+        receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as error:
+        raise SystemExit(f"invalid reusable ORT receipt: {error}") from error
+    if receipt.get("schema") != "mao.ort-static/1":
+        raise SystemExit("reusable ORT receipt has an unsupported schema")
+    libraries = receipt.get("libraries")
+    if not isinstance(libraries, list) or not libraries:
+        raise SystemExit("reusable ORT receipt has no static libraries")
+    digests = []
+    for relative in libraries:
+        if not isinstance(relative, str) or Path(relative).is_absolute() or ".." in Path(relative).parts:
+            raise SystemExit(f"unsafe reusable ORT archive path: {relative}")
+        path = output / relative
+        if not path.is_file() or path.stat().st_size == 0:
+            raise SystemExit(f"reusable ORT archive is missing: {relative}")
+        if path.suffix.lower() in {".dll", ".dylib", ".so"}:
+            raise SystemExit(f"reusable ORT bundle contains a dynamic archive: {relative}")
+        digests.append(digest(path))
+    canonical = hashlib.sha256(
+        "\n".join(f"{name}:{value}" for name, value in zip(libraries, digests)).encode()
+    ).hexdigest()
+    if canonical != str(receipt.get("sha256", "")).lower():
+        raise SystemExit("reusable ORT receipt SHA-256 does not match its archives")
+    return receipt
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, required=True)
@@ -72,13 +103,22 @@ def main() -> int:
     )
     parser.add_argument("--eigen-source", type=Path,
                         help="optional pre-fetched Eigen source directory for restricted networks")
+    parser.add_argument(
+        "--reuse",
+        action="store_true",
+        help="reuse and verify an existing ort-static.json bundle without rebuilding",
+    )
     args = parser.parse_args()
     if args.version != ORT_VERSION:
         raise SystemExit(f"unsupported ONNX Runtime version {args.version}, expected {ORT_VERSION}")
     if args.parallel < 1:
         raise SystemExit("--parallel must be at least 1")
-    source = args.source.resolve()
     output = args.output.resolve()
+    output.mkdir(parents=True, exist_ok=True)
+    if args.reuse:
+        print(json.dumps(load_reusable_receipt(output), sort_keys=True))
+        return 0
+    source = args.source.resolve()
     cmake_source = source / "cmake"
     if not (cmake_source / "CMakeLists.txt").is_file():
         raise SystemExit(f"ONNX Runtime source checkout is missing cmake/CMakeLists.txt: {source}")
@@ -95,7 +135,6 @@ def main() -> int:
         raise SystemExit("cmake is required to build static ONNX Runtime")
     build = output / "cmake-build"
     install = output / "install"
-    output.mkdir(parents=True, exist_ok=True)
     flags = [
         "-Donnxruntime_BUILD_SHARED_LIB=OFF",
         "-Donnxruntime_BUILD_UNIT_TESTS=OFF",

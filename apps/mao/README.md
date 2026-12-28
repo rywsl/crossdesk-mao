@@ -41,6 +41,12 @@ Missing inputs, digest mismatches or an external ONNX Runtime/provider
 dependency abort staging and CI. The final manifest records the ORT and model
 digests.
 
+The local Windows build keeps the verified ORT build tree and installed static
+archives under `build/mao/ort-static/windows-amd64`. Reuse that bundle without
+recompiling by running `python apps/mao/build_static_ort.py --source .ci/onnxruntime --output build/mao/ort-static/windows-amd64 --reuse`.
+The combined DLL and MCU link archives are retained under
+`build/mao/release/windows-amd64`.
+
 Build the MAO component separately from the desktop GUI. The target links the fork's existing CrossDesk wire implementation. It does not require Slint, a public directory, a listener or a saved profile. Windows, macOS and Linux use the existing CrossDesk screen-capture and input backends through a GUI-free host adapter. The MAO host exposes display-scoped capabilities. It never selects or authorizes an application window.
 
 ```sh
