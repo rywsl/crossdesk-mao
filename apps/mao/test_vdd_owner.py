@@ -6,6 +6,18 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class VddOwnerExportTest(unittest.TestCase):
+    def test_combined_runtime_embeds_signed_vdd_resources(self):
+        resource = (ROOT / "apps/mao/mao_computer_use_runtime_vdd.rc").read_text(encoding="utf8").replace("\\\\", "\\")
+        for path in (
+            "..\\desktop\\resources\\windows\\vdd\\x64\\MttVDD.inf",
+            "..\\desktop\\resources\\windows\\vdd\\x64\\MttVDD.cat",
+            "..\\desktop\\resources\\windows\\vdd\\x64\\MttVDD.dll",
+            "..\\desktop\\resources\\windows\\vdd\\ARM64\\MttVDD.inf",
+            "..\\desktop\\resources\\windows\\vdd\\ARM64\\MttVDD.cat",
+            "..\\desktop\\resources\\windows\\vdd\\ARM64\\MttVDD.dll",
+        ):
+            self.assertIn(path, resource)
+
     def test_dll_exports_keep_c_abi_and_add_owner_entrypoint(self):
         definition = (ROOT / "apps/mao/mao_computer_use_runtime.def").read_text(encoding="utf8")
         exports = {
@@ -39,6 +51,14 @@ class VddOwnerExportTest(unittest.TestCase):
         self.assertIn("ProcessLoadsModule(pid, owner_module)", broker)
         self.assertIn('RunsSiblingExecutable(process.value, L"CrossDesk.exe")', broker)
         self.assertNotIn("crossdesk_session_helper.exe", broker)
+
+    def test_embedded_vdd_resources_are_loaded_from_the_runtime_dll(self):
+        driver = (
+            ROOT / "apps/desktop/src/platform/windows/virtual_display/vdd_driver.cpp"
+        ).read_text(encoding="utf8")
+        self.assertIn("GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS", driver)
+        self.assertIn("FindResourceW(module", driver)
+        self.assertNotIn("FindResourceW(nullptr", driver)
 
     def test_mao_release_does_not_publish_session_helper(self):
         for relative in (

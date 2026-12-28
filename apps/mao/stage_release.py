@@ -3,12 +3,13 @@
 This tool stages only. It never signs or uploads. A matching dynamic library can be built
 locally on Windows, macOS or Linux, or a prebuilt host can be supplied with
 ``--binary`` from an xmake/CI build. Every platform emits the same manifest,
-source-and-notices archive and digest. Windows library candidates additionally
-carry both signed VDD architecture payloads.
+source-and-notices archive and digest. Windows library candidates embed the
+signed VDD architecture payloads in the DLL resource section.
 """
 import argparse
 import hashlib
 import json
+import os
 import platform as host_info
 import re
 import shutil
@@ -33,11 +34,16 @@ SOURCES = [
     "apps/mao/stage_release.py", "apps/mao/release_verify.py",
     "apps/mao/publish_release.py", "apps/mao/windows_process.py",
     "apps/mao/check_test_processes.py",
+    "apps/mao/verify_static_runtime.py",
+    "apps/mao/build_static_ort.py",
+    "apps/mao/test_static_runtime.py", "apps/mao/test_vdd_owner.py",
     "include/mao_computer_use_runtime.h", "apps/mao/mao_computer_use_runtime.cpp",
+    "apps/mao/mao_computer_use_runtime.def", "apps/mao/mao_computer_use_runtime_vdd.rc",
     "apps/desktop/src/platform/windows/virtual_display/virtual_display_provisioner.h",
     "apps/desktop/src/platform/windows/virtual_display/virtual_display_provisioner.cpp",
     "apps/desktop/src/platform/windows/virtual_display/vdd_display.h",
     "apps/desktop/src/platform/windows/virtual_display/vdd_display.cpp",
+    "apps/desktop/src/platform/windows/virtual_display/vdd_driver.cpp",
     "apps/desktop/src/platform/windows/virtual_display/vdd_owner.h",
     "apps/desktop/src/platform/windows/virtual_display/vdd_owner.cpp",
     "apps/desktop/src/platform/windows/virtual_display/virtual_display_policy.h",
@@ -90,33 +96,73 @@ def artifact_name(platform_name, kind="library"):
             "linux": "libmao-computer-use-runtime.so"}[platform_name]
 
 
-WINDOWS_VDD_FILES = (
-    "x64/MttVDD.inf", "x64/MttVDD.cat", "x64/MttVDD.dll",
-    "ARM64/MttVDD.inf", "ARM64/MttVDD.cat", "ARM64/MttVDD.dll",
-    "LICENSE.txt",
-)
+def require_static_runtime():
+    """Require verified MCU/ORT inputs for every production library stage."""
+    required = ("MCU_ORT_STATIC_ROOT", "MCU_ORT_BUNDLE_ROOT", "MCU_ORT_INCLUDE", "MCU_ORT_VERSION",
+                "MCU_ORT_STATIC_LIBS", "MCU_ORT_SHA256", "MCU_MODEL", "MCU_MODEL_SHA256",
+                "MCU_V621_INT8_RESOURCE_DIR")
+    missing = [name for name in required if not os.environ.get(name)]
+    require(not missing, "single-DLL release requires " + ", ".join(missing))
+    for value in os.environ["MCU_ORT_STATIC_LIBS"].split(";"):
+        require(Path(value).is_file(), "MCU_ORT_STATIC_LIBS entry does not exist: " + value)
+    verify_script = ROOT / "apps/mao/verify_static_runtime.py"
+    command = [sys.executable, str(verify_script), "--root", os.environ["MCU_ORT_BUNDLE_ROOT"],
+               "--include", os.environ["MCU_ORT_INCLUDE"], "--model", os.environ["MCU_MODEL"],
+               "--ort-version", os.environ["MCU_ORT_VERSION"], "--ort-sha256", os.environ["MCU_ORT_SHA256"],
+               "--model-sha256", os.environ["MCU_MODEL_SHA256"]]
+    try:
+        run(*command)
+    except subprocess.CalledProcessError as error:
+        detail = error.stderr.decode("utf8", "replace") if error.stderr else str(error)
+        raise RuntimeError("static MCU/ORT validation failed: " + detail) from error
+
+
+def windows_dependencies(binary):
+    """Read PE imports with an available native inspection tool.
+
+    GitHub Windows runners provide ``dumpbin`` through MSVC, while local
+    MinGW environments usually provide GNU or LLVM objdump. Supporting all
+    three keeps the check fail-closed without requiring a second toolchain.
+    """
+    for name in ("objdump", "llvm-objdump", "dumpbin"):
+        tool = shutil.which(name)
+        if not tool:
+            continue
+        if name == "dumpbin":
+            output = run(tool, "/DEPENDENTS", binary)
+            imports = re.findall(r"^\s+([A-Za-z0-9_.-]+\.dll)\s*$", output, re.I | re.M)
+        else:
+            output = run(tool, "-p", binary)
+            imports = re.findall(r"DLL Name:\s*([^\r\n]+)", output, re.I)
+        imports = sorted({item.strip() for item in imports if item.strip()}, key=str.lower)
+        require(imports, f"{name} did not report PE imports")
+        return imports
+    require(False, "objdump, llvm-objdump or dumpbin is required for a single-DLL Windows release")
 
 
 def dependency_receipt(binary, platform_name):
     if platform_name == "win32":
-        objdump = shutil.which("objdump")
-        if not objdump:
-            return []
-        imports = re.findall(r"DLL Name: ([^\r\n]+)", run(objdump, "-p", binary))
+        imports = windows_dependencies(binary)
         # MAO reuses the existing native capture/input backends. Keep the
         # receipt strict while allowing only Windows system libraries that are
         # expected from DXGI, UI Automation, input, and the static runtime.
         require(imports and all(re.fullmatch(
             r"(?:api-ms-win-[a-z0-9-]+|ADVAPI32|BCRYPT|CFGMGR32|CRYPT32|D3D11|D3DCOMPILER_47|"
             r"DXGI|GDI32|KERNEL32|OLE32|OLEACC|OLEAUT32|POWRPROF|SETUPAPI|SHELL32|USER32|"
-            r"WTSAPI32|WS2_32)\.dll",
+            r"WTSAPI32|WS2_32|NTDLL|USERENV)\.dll",
             name, re.I) for name in imports), "Unexpected runtime dependency")
+        require(not any(token in name.lower() for name in imports for token in
+                        ("onnxruntime", "microsoft.ml", "cuda", "directml", "coreml")),
+                "External ONNX Runtime/provider dependency is forbidden for a single DLL")
         return imports
     tool = shutil.which("otool" if platform_name == "darwin" else "ldd")
-    if not tool:
-        return []
+    require(tool, "native dependency inspection tool is required for a single-DLL release")
     output = run(tool, "-L", binary) if platform_name == "darwin" else run(tool, binary)
-    return [line.strip() for line in output.splitlines()[1:] if line.strip()]
+    dependencies = [line.strip() for line in output.splitlines()[1:] if line.strip()]
+    require(not any(token in item.lower() for item in dependencies for token in
+                    ("onnxruntime", "microsoft.ml", "cuda", "directml", "coreml")),
+            "External ONNX Runtime/provider dependency is forbidden for a single DLL")
+    return dependencies
 
 
 def xmake_platform(platform_name):
@@ -138,20 +184,6 @@ def build_native_host(platform_name, arch, kind="library"):
                         key=lambda item: item.stat().st_mtime, reverse=True)
     require(candidates, f"xmake did not produce {expected}")
     return candidates[0], xmake
-
-
-def stage_windows_runtime(stage, vdd_root=None):
-    """Copy the signed VDD files needed by the Windows MAO library."""
-    runtime = stage / "runtime"
-    runtime.mkdir(parents=True, exist_ok=True)
-    source = (vdd_root or (ROOT / "apps/desktop/resources/windows/vdd")).resolve()
-    for relative in WINDOWS_VDD_FILES:
-        source_file = source / Path(relative)
-        require(source_file.is_file(), f"Missing Windows VDD runtime file: {relative}")
-        target = runtime / "vdd" / Path(relative)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(source_file, target)
-    return runtime
 
 
 def validate_download_url(value):
@@ -200,6 +232,8 @@ def main():
                         help="prebuilt host from a matching xmake/CI build")
     args = parser.parse_args()
     artifact_kind = args.artifact_kind
+    if artifact_kind == "library":
+        require_static_runtime()
     platform_name = args.platform or current_platform()
     arch = args.arch or current_arch()
     require(platform_name != "darwin" or arch != "ia32", "macOS does not support ia32 host staging")
@@ -250,9 +284,6 @@ def main():
                      "-Ibuild/mao/include", "-Ilibs/wire/include", "apps/mao/host.cpp",
                      "libs/wire/src/remote_action.cpp", "-lcrypt32", "-lgdi32", "-luser32", "-lshell32"]
             run(compiler, *flags, "-o", target, cwd=source)
-        runtime = None
-        if artifact_kind == "library" and platform_name == "win32":
-            runtime = stage_windows_runtime(stage)
         if artifact_kind == "host":
             preflight = json.loads(run(target, "--self-test"))
             require(preflight == {"component": "host", "protocol": PROTOCOL, "probe": 1, "input": False},
@@ -277,8 +308,12 @@ def main():
                     "digest": digest(target), "channel": channel}
         if artifact_kind == "library":
             manifest["abi"] = "mao-computer-use-runtime/1"
-            if runtime is not None:
-                manifest["runtime"] = {"vdd": "runtime/vdd"}
+            manifest["mcu"] = {
+                "version": os.environ["MCU_ORT_VERSION"],
+                "ortSha256": "sha256:" + os.environ["MCU_ORT_SHA256"].lower(),
+                "modelSha256": "sha256:" + os.environ["MCU_MODEL_SHA256"].lower(),
+                "providers": os.environ.get("MCU_ORT_PROVIDERS", "CPUExecutionProvider").split(","),
+            }
         (stage / "manifest.unsigned.json").write_bytes(
             json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode())
         with zipfile.ZipFile(stage / "source-and-notices.zip", "x", zipfile.ZIP_DEFLATED) as archive:
@@ -310,8 +345,6 @@ def main():
             "missing": missing,
             "note": "The manifest still requires an Ed25519 signature over manifest.unsigned.json before activation.",
         }
-        if artifact_kind == "library" and platform_name == "win32":
-            publication["runtimeFiles"] = list(WINDOWS_RUNTIME_FILES)
         (stage / "publication.json").write_text(json.dumps(publication, indent=2), encoding="utf8")
         (stage / "manifest-envelope.template.json").write_text(json.dumps({
             "manifest": manifest, "signature": "<base64-ed25519-signature>", "url": download_url or "<https-download-url>",

@@ -9,7 +9,7 @@ The JSON-lines executable remains a development and acceptance adapter only.
 | macOS | `mao-computer-use-runtime.dylib` |
 | Linux | `libmao-computer-use-runtime.so` |
 
-This is the combined MAO computer-use runtime contract. Future builds may link CrossDesk, MCU integration, and the V1.4 INT4 model parameters into this same library so MAO keeps one native loading boundary. The current source fixes the DLL ABI, packaging, and display capability boundary. It does not embed model weights yet because the model source and release payload are still separate inputs. Do not publish a separate CrossDesk DLL.
+This is the combined MAO computer-use runtime contract. Release builds link CrossDesk, MCU integration, the V1.4 INT8 model parameters, static ONNX Runtime and the signed Windows VDD resources into this same library so MAO keeps one native loading boundary. Development builds may still use the explicit dynamic-ORT path, but they are not production release candidates. Do not publish a separate CrossDesk DLL.
 
 The library release includes `include/mao_computer_use_runtime.h`, a release manifest and
 `SHA256SUMS`. GitHub Actions emits build-provenance attestations. Windows
@@ -17,17 +17,29 @@ Authenticode and macOS Developer ID signing run only when the repository
 credentials are configured. An unsigned candidate remains explicitly marked
 `unsigned` and is not a production-ready release.
 
-Windows library packages also include the complete signed VDD payload under
-`runtime/vdd/x64` and `runtime/vdd/ARM64`, including the INF, catalog, UMDF
-binary and license. MAO loads `mao-computer-use-runtime.dll` as the primary entry point
-and resolves these files beside the DLL or under its `runtime` directory when
-enabling Windows virtual-display capability. Elevation uses the DLL's `MaoComputerUseRuntimeVddOwner` entrypoint through
+Windows release DLLs embed the signed VDD INF, catalog and UMDF binaries as
+resources and extract them into a protected ProgramData cache when Windows
+installs the driver. MAO loads `mao-computer-use-runtime.dll` as the primary entry point.
+Elevation uses the DLL's `MaoComputerUseRuntimeVddOwner` entrypoint through
 the system `rundll32.exe`, so the package has no session-helper executable.
 
 The C ABI is intentionally small. `mao_computer_use_runtime_create` accepts a trusted JSON
 bind object, `mao_computer_use_runtime_request` accepts one bounded JSON operation, and
 `mao_computer_use_runtime_free_response` plus `mao_computer_use_runtime_destroy` release library-owned
 memory. The ABI never exposes HWND, PID, process titles or window selection.
+
+Production staging is fail-closed for the single-DLL MCU build. It requires
+`MCU_ORT_STATIC_ROOT`, `MCU_ORT_BUNDLE_ROOT`, `MCU_ORT_INCLUDE`, `MCU_ORT_VERSION`, `MCU_ORT_SHA256`,
+`MCU_MODEL`, `MCU_MODEL_SHA256`, and `MCU_V621_INT8_RESOURCE_DIR`. The
+`MCU_ORT_STATIC_LIBS` list must contain every static archive selected from the
+verified ORT bundle. `MCU_ORT_BUNDLE_ROOT` must contain an
+`ort-static.json` receipt with schema `mao.ort-static/1`, while
+`MCU_ORT_STATIC_ROOT` and `MCU_ORT_INCLUDE` point to the matching installed
+headers and static archives. The bundle must contain no DLL, dylib or
+shared-object ORT runtime. The model must be the pinned V1.4 INT8 artifact.
+Missing inputs, digest mismatches or an external ONNX Runtime/provider
+dependency abort staging and CI. The final manifest records the ORT and model
+digests.
 
 Build the MAO component separately from the desktop GUI. The target links the fork's existing CrossDesk wire implementation. It does not require Slint, a public directory, a listener or a saved profile. Windows, macOS and Linux use the existing CrossDesk screen-capture and input backends through a GUI-free host adapter. The MAO host exposes display-scoped capabilities. It never selects or authorizes an application window.
 

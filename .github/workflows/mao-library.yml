@@ -18,6 +18,10 @@ permissions:
 
 env:
   XMAKE_VERSION: "3.1.3"
+  MCU_ORT_VERSION: "1.20.1"
+  MCU_ORT_PROVIDERS: "CPUExecutionProvider"
+  MCU_REVISION: "bf07124f540b03d06fded636f6a40d308cf07ed6"
+  ORT_REVISION: "v1.20.1"
 
 jobs:
   build:
@@ -66,6 +70,74 @@ jobs:
           curl -fsSL https://xmake.io/shget.text | bash
           echo "$HOME/.xmake/bin" >> "$GITHUB_PATH"
 
+      - name: Install Bun and Rust
+        uses: oven-sh/setup-bun@v2
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Checkout MCU runtime
+        uses: actions/checkout@v5
+        with:
+          repository: rywsl/mao-computer-use-runtime
+          ref: ${{ env.MCU_REVISION }}
+          path: .ci/mcu
+          persist-credentials: false
+
+      - name: Checkout ONNX Runtime source
+        uses: actions/checkout@v5
+        with:
+          repository: microsoft/onnxruntime
+          ref: ${{ env.ORT_REVISION }}
+          path: .ci/onnxruntime
+          persist-credentials: false
+
+      - name: Materialize pinned MCU model and build static ORT
+        shell: bash
+        run: |
+          set -euo pipefail
+          bun .ci/mcu/integration/v621-default.ts
+          MCU_MODEL_DIR=$(find .ci/mcu/.factory/models/mcu -type d -path '*/V1.4/int8/candidate' -print -quit)
+          test -n "$MCU_MODEL_DIR"
+          python apps/mao/build_static_ort.py --source .ci/onnxruntime \
+            --output "$RUNNER_TEMP/ort-static" --version "$MCU_ORT_VERSION" --arch "${{ matrix.arch }}"
+          ORT_BUNDLE_ROOT="$RUNNER_TEMP/ort-static"
+          ORT_INCLUDE=$(find "$ORT_BUNDLE_ROOT" -type f -name onnxruntime_c_api.h -print -quit | xargs -r dirname)
+          mapfile -t ORT_LIBS < <(find "$ORT_BUNDLE_ROOT" -type f \( -name '*.lib' -o -name '*.a' \) ! -name 'mcu_ort.lib' | sort)
+          test -n "$ORT_INCLUDE" && test "${#ORT_LIBS[@]}" -gt 0
+          ORT_SHA256=$(python -c "import json; print(json.load(open('$ORT_BUNDLE_ROOT/ort-static.json'))['sha256'])")
+          MODEL_SHA256=$(python -c "import hashlib,sys; h=hashlib.sha256(); h.update(open(sys.argv[1],'rb').read()); print(h.hexdigest())" "$MCU_MODEL_DIR/vision_v6.onnx")
+          {
+            echo "MCU_V621_INT8_RESOURCE_DIR=$MCU_MODEL_DIR"
+            echo "MCU_ORT_BUNDLE_ROOT=$ORT_BUNDLE_ROOT"
+            echo "MCU_ORT_STATIC_ROOT=$ORT_INCLUDE"
+            echo "MCU_ORT_INCLUDE=$ORT_INCLUDE"
+            printf 'MCU_ORT_STATIC_LIBS='
+            (IFS=';'; printf '%s' "${ORT_LIBS[*]}")
+            printf '\n'
+            echo "MCU_ORT_STATIC_LIB=${ORT_LIBS[0]}"
+            echo "MCU_ORT_SHA256=$ORT_SHA256"
+            echo "MCU_MODEL_SHA256=$MODEL_SHA256"
+            echo "MCU_MODEL=$MCU_MODEL_DIR/vision_v6.onnx"
+            echo "MCU_COMBO_RELEASE=1"
+            echo "MAO_COMPUTER_USE_RUNTIME_REQUIRE_MCU=1"
+            echo "RUSTFLAGS=-C target-feature=+crt-static"
+            case "${{ matrix.platform }}" in
+              macos) echo "MCU_ORT_STATIC_PROVIDER_LIBS=c++" ;;
+              linux) echo "MCU_ORT_STATIC_PROVIDER_LIBS=stdc++" ;;
+              windows) echo "MCU_ORT_STATIC_PROVIDER_LIBS=" ;;
+            esac
+          } >> "$GITHUB_ENV"
+
+      - name: Build MCU static library
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --manifest-path .ci/mcu/Cargo.toml --release --features ort,desktop
+          MCU_LIB=$(find .ci/mcu/target/release -type f \( -name mcu_core.lib -o -name libmcu_core.a \) -print -quit)
+          test -n "$MCU_LIB"
+          echo "MCU_RUNTIME_STATIC_LIB=$MCU_LIB" >> "$GITHUB_ENV"
+
       - name: Resolve version
         id: version
         shell: bash
@@ -79,6 +151,17 @@ jobs:
       - name: Configure and build MAO library
         shell: bash
         run: |
+          : "${MCU_ORT_STATIC_ROOT:?Static ORT include root is missing}"
+          : "${MCU_ORT_BUNDLE_ROOT:?Static ORT bundle root is missing}"
+          : "${MCU_ORT_INCLUDE:?Set MCU_ORT_INCLUDE to the matching ONNX Runtime headers}"
+          : "${MCU_ORT_VERSION:?Set MCU_ORT_VERSION to the pinned ONNX Runtime version}"
+          : "${MCU_ORT_SHA256:?Set repository variable MCU_ORT_STATIC_SHA256}"
+          : "${MCU_MODEL_SHA256:?Set repository variable MCU_V14_INT8_MODEL_SHA256}"
+          : "${MCU_MODEL:?Set MCU_MODEL to the verified V1.4 INT8 model}"
+          python apps/mao/verify_static_runtime.py \
+            --root "$MCU_ORT_BUNDLE_ROOT" --include "$MCU_ORT_INCLUDE" --model "$MCU_MODEL" \
+            --ort-version "$MCU_ORT_VERSION" --ort-sha256 "$MCU_ORT_SHA256" \
+            --model-sha256 "$MCU_MODEL_SHA256" --output build/mao/mcu-runtime.json
           xmake f -c -p "${{ matrix.platform == 'macos' && 'macosx' || matrix.platform }}" \
             -a "${{ matrix.arch }}" -m release \
             --CROSSDESK_BUILD_DESKTOP=n --CROSSDESK_BUILD_CLI=n \
@@ -111,6 +194,8 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -euo pipefail
+          test -f build/mao/mcu-runtime.json
+          test -f "$MCU_MODEL"
           OUT="dist/mao-computer-use-runtime-${{ matrix.platform }}-${{ matrix.arch }}-${VERSION}"
           mkdir -p "$OUT/include"
           LIB=$(find build -type f -name '${{ matrix.library }}' -print -quit)
@@ -125,26 +210,23 @@ jobs:
           if [[ "${{ matrix.platform }}" == windows ]]; then
             IMP=$(find build -type f -name 'mao-computer-use-runtime.lib' -print -quit || true)
             if [[ -n "$IMP" ]]; then cp "$IMP" "$OUT/mao-computer-use-runtime.lib"; fi
-            mkdir -p "$OUT/runtime/vdd/x64" "$OUT/runtime/vdd/ARM64"
-            for arch in x64 ARM64; do
-              for file in MttVDD.inf MttVDD.cat MttVDD.dll; do
-                test -f "apps/desktop/resources/windows/vdd/$arch/$file"
-                cp "apps/desktop/resources/windows/vdd/$arch/$file" "$OUT/runtime/vdd/$arch/$file"
-              done
-            done
-            cp apps/desktop/resources/windows/vdd/LICENSE.txt "$OUT/runtime/vdd/LICENSE.txt"
           fi
           cp include/mao_computer_use_runtime.h "$OUT/include/mao_computer_use_runtime.h"
+          cp build/mao/mcu-runtime.json "$OUT/mcu-runtime.json"
           # Windows SignPath runs after this package is uploaded. Linux remains
           # checksum and provenance protected because no public code-signing CA
           # is bundled with GitHub-hosted runners.
-          if [[ "${{ matrix.platform }}" == windows ]]; then
-            RUNTIME=',"runtime":{"vdd":"runtime/vdd"}'
-          else
-            RUNTIME=''
-          fi
           printf '{"component":"library","abi":"mao-computer-use-runtime/1","platform":"%s","arch":"%s","version":"%s","signingStatus":"%s"%s}\n' \
-            '${{ matrix.platform }}' '${{ matrix.arch }}' "$VERSION" "$SIGNING_STATUS" "$RUNTIME" > "$OUT/release-manifest.json"
+            '${{ matrix.platform }}' '${{ matrix.arch }}' "$VERSION" "$SIGNING_STATUS" '' > "$OUT/release-manifest.json"
+          python - "$OUT/release-manifest.json" <<'PY'
+          import json, pathlib
+          path = pathlib.Path(__import__('sys').argv[1])
+          manifest = json.loads(path.read_text())
+          mcu = json.loads(pathlib.Path('build/mao/mcu-runtime.json').read_text())
+          manifest['mcu'] = {'version': mcu['version'], 'ortSha256': 'sha256:' + mcu['sha256'],
+                             'modelSha256': 'sha256:' + mcu['modelSha256'], 'providers': mcu['providers']}
+          path.write_text(json.dumps(manifest, sort_keys=True, separators=(',', ':')) + '\n')
+          PY
           (cd "$OUT" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS 2>/dev/null || find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 shasum -a 256 > SHA256SUMS)
           git archive --format=tar.gz --prefix="crossdesk-mao-${VERSION}/" HEAD > "$OUT/crossdesk-mao-source.tar.gz"
           echo "path=$OUT" >> "$GITHUB_OUTPUT"
