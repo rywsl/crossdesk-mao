@@ -29,13 +29,17 @@ xmake build mao-host-test
 xmake build mao-window-fixture
 ```
 
-The Windows test takes paths to the two executables and creates its own offscreen window. Run it on an idle desktop because it compares pointer, clipboard sequence and foreground window before and after the test.
+The legacy window adapter test is retained only for the `MAO_TEST_WINDOW`
+compatibility fixture. It is not the production display capability and is not
+packaged or used by MAO Web. Run it on an idle desktop because it compares
+pointer, clipboard sequence and foreground window before and after the test.
 
 ```sh
 python apps/mao/verify.py path/to/mao-host-test.exe path/to/mao-window-fixture.exe
 ```
 
-The display inventory handshake can be checked separately with the release host.
+The display inventory handshake is the production acceptance path and can be
+checked with the release host.
 It verifies the display-scoped bind response, opaque display key inventory,
 read-only `preview_display` response and revoke path. Preview captures return
 pixels without granting input or attaching an MCU writer. Windows hosts also
