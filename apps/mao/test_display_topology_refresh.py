@@ -75,6 +75,17 @@ class DisplayTopologyRefreshTest(unittest.TestCase):
         self.assertNotIn("SendInputOnUserDesktop", synthetic)
         self.assertNotIn("DISPLAY1", display)
 
+    def test_physical_only_topology_restores_existing_cursor_clip(self):
+        display = (ROOT / "apps/mao/display_desktop.cpp").read_text(encoding="utf8")
+        configure = display[display.index("void WindowsDesktop::ConfigurePhysicalMouseIsolation") :]
+        self.assertIn("const bool has_virtual_display", configure)
+        self.assertIn("if (!has_virtual_display)", configure)
+        self.assertLess(
+            configure.index("if (!has_virtual_display)"),
+            configure.index("std::vector<std::size_t> physical"),
+        )
+        self.assertIn("RestorePhysicalMouseIsolation();", configure)
+
 
 if __name__ == "__main__":
     unittest.main()

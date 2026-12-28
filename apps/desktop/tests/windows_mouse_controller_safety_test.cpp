@@ -77,6 +77,10 @@ int main() {
   ok &= ExpectContains("display_desktop.cpp", display_desktop,
                        "physical_mouse_key_");
   ok &= ExpectContains("display_desktop.cpp", display_desktop,
+                       "const bool has_virtual_display");
+  ok &= ExpectContains("display_desktop.cpp", display_desktop,
+                       "if (!has_virtual_display)");
+  ok &= ExpectContains("display_desktop.cpp", display_desktop,
                        "GetPhysicalCursorPos(&cursor)");
   ok &= ExpectContains("display_desktop.cpp", display_desktop,
                        "IsVirtualDisplay(native_displays_[display_index_])");

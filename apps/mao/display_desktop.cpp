@@ -171,6 +171,15 @@ void WindowsDesktop::RebuildDisplays() {
 }
 
 void WindowsDesktop::ConfigurePhysicalMouseIsolation() {
+  const bool has_virtual_display = std::any_of(
+      native_displays_.begin(), native_displays_.end(),
+      [](const auto& display) { return IsVirtualDisplay(display); });
+  if (!has_virtual_display) {
+    // A normal physical-only desktop keeps the user's existing multi-monitor
+    // cursor behavior. Isolation is needed only while a VDD surface exists.
+    RestorePhysicalMouseIsolation();
+    return;
+  }
   std::vector<std::size_t> physical;
   for (std::size_t index = 0; index < native_displays_.size(); ++index) {
     const auto& display = native_displays_[index];
