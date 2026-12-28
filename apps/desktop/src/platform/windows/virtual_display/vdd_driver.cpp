@@ -32,6 +32,8 @@ constexpr wchar_t kKey[] = L"SOFTWARE\\CrossDesk";
 constexpr wchar_t kPublishedInf[] = L"VddPublishedInf";
 constexpr wchar_t kLegacyMarker[] = L"UsbmmiddDriverInstalled";
 
+bool HasPackage(const fs::path& directory);
+
 DWORD Failure(std::string* error, const char* operation, DWORD code) {
   if (error) *error = std::string(operation) + ":" + std::to_string(code);
   return code;
@@ -57,8 +59,10 @@ fs::path PackageDirectory() {
   const auto module = platform::ModulePathFromAddress(
       reinterpret_cast<const void*>(&InstallVddDriver));
   if (module.empty()) return {};
-  return module.parent_path() / L"vdd" /
-         (arm64 ? L"ARM64" : L"x64");
+  const auto architecture = arm64 ? L"ARM64" : L"x64";
+  const auto direct = module.parent_path() / L"vdd" / architecture;
+  if (HasPackage(direct)) return direct;
+  return module.parent_path() / L"runtime" / L"vdd" / architecture;
 }
 
 bool HasPackage(const fs::path& directory) {

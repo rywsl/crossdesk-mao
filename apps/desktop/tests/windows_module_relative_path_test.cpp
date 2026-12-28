@@ -30,6 +30,10 @@ int main() {
       reinterpret_cast<const void*>(&main));
   const auto own_sibling = crossdesk::platform::SiblingExecutablePathFromAddress(
       reinterpret_cast<const void*>(&main), L"crossdesk_session_helper.exe");
+  const auto fallback =
+      crossdesk::platform::SiblingExecutablePathWithFallbackFromAddress(
+          reinterpret_cast<const void*>(&main),
+          L"crossdesk_mao_path_test_missing.exe", L"runtime");
   const auto kernel = GetModuleHandleW(L"kernel32.dll");
   const auto kernel_address = kernel
                                   ? GetProcAddress(kernel, "GetModuleHandleExW")
@@ -49,6 +53,9 @@ int main() {
   ok &= Expect(own_sibling == own_module.parent_path() /
                                 L"crossdesk_session_helper.exe",
                "sibling path is relative to the addressed module");
+  ok &= Expect(fallback == own_module.parent_path() / L"runtime" /
+                                     L"crossdesk_mao_path_test_missing.exe",
+               "missing sibling falls back to the runtime directory");
   ok &= Expect(kernel_address != nullptr,
                "kernel32 exposes an address for the module regression check");
   ok &= Expect(!addressed_module.empty(),

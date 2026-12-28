@@ -152,9 +152,9 @@ bool LaunchOwner(bool privacy, Handle& child, std::string* error) {
     *error = "vdd_elevation_declined";
     return false;
   }
-  const auto helper = platform::SiblingExecutablePathFromAddress(
+  const auto helper = platform::SiblingExecutablePathWithFallbackFromAddress(
       reinterpret_cast<const void*>(&RunVddBroker),
-      L"crossdesk_session_helper.exe");
+      L"crossdesk_session_helper.exe", L"runtime");
   const auto args = L"--vdd-owner " + std::to_wstring(GetCurrentProcessId()) +
                     (privacy ? L" privacy" : L" headless");
   SHELLEXECUTEINFOW info{sizeof(info)};
