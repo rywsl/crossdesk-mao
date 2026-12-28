@@ -18,10 +18,17 @@ permissions:
 
 env:
   XMAKE_VERSION: "3.1.3"
-  MCU_ORT_VERSION: "1.20.1"
-  MCU_ORT_PROVIDERS: "CPUExecutionProvider"
-  MCU_REVISION: "bf07124f540b03d06fded636f6a40d308cf07ed6"
-  ORT_REVISION: "v1.20.1"
+  MCU_RUNTIME_BUNDLE_URL_WINDOWS_X64: ${{ vars.MCU_RUNTIME_BUNDLE_URL_WINDOWS_X64 }}
+  MCU_RUNTIME_BUNDLE_URL_MACOS_X64: ${{ vars.MCU_RUNTIME_BUNDLE_URL_MACOS_X64 }}
+  MCU_RUNTIME_BUNDLE_URL_MACOS_ARM64: ${{ vars.MCU_RUNTIME_BUNDLE_URL_MACOS_ARM64 }}
+  MCU_RUNTIME_BUNDLE_URL_LINUX_X64: ${{ vars.MCU_RUNTIME_BUNDLE_URL_LINUX_X64 }}
+  MCU_RUNTIME_BUNDLE_URL_LINUX_ARM64: ${{ vars.MCU_RUNTIME_BUNDLE_URL_LINUX_ARM64 }}
+  MCU_RUNTIME_BUNDLE_SHA256_WINDOWS_X64: ${{ vars.MCU_RUNTIME_BUNDLE_SHA256_WINDOWS_X64 }}
+  MCU_RUNTIME_BUNDLE_SHA256_MACOS_X64: ${{ vars.MCU_RUNTIME_BUNDLE_SHA256_MACOS_X64 }}
+  MCU_RUNTIME_BUNDLE_SHA256_MACOS_ARM64: ${{ vars.MCU_RUNTIME_BUNDLE_SHA256_MACOS_ARM64 }}
+  MCU_RUNTIME_BUNDLE_SHA256_LINUX_X64: ${{ vars.MCU_RUNTIME_BUNDLE_SHA256_LINUX_X64 }}
+  MCU_RUNTIME_BUNDLE_SHA256_LINUX_ARM64: ${{ vars.MCU_RUNTIME_BUNDLE_SHA256_LINUX_ARM64 }}
+  MCU_RUNTIME_BUNDLE_TOKEN: ${{ secrets.MCU_RUNTIME_BUNDLE_TOKEN }}
 
 jobs:
   build:
@@ -70,80 +77,55 @@ jobs:
           curl -fsSL https://xmake.io/shget.text | bash
           echo "$HOME/.xmake/bin" >> "$GITHUB_PATH"
 
-      - name: Install Bun and Rust
+      - name: Install Bun and Rust toolchains used by CrossDesk
         uses: oven-sh/setup-bun@v2
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Checkout MCU runtime
-        uses: actions/checkout@v5
-        with:
-          repository: rywsl/mao-computer-use-runtime
-          ref: ${{ env.MCU_REVISION }}
-          path: .ci/mcu
-          persist-credentials: false
-
-      - name: Checkout ONNX Runtime source
-        uses: actions/checkout@v5
-        with:
-          repository: microsoft/onnxruntime
-          ref: ${{ env.ORT_REVISION }}
-          path: .ci/onnxruntime
-          persist-credentials: false
-
-      - name: Materialize pinned MCU model and build static ORT
+      - name: Resolve prebuilt MCU runtime bundle coordinates
         shell: bash
         run: |
           set -euo pipefail
-          bun .ci/mcu/integration/v621-default.ts
-          MCU_MODEL_DIR=$(find .ci/mcu/.factory/models/mcu -type d -path '*/V1.4/int8/candidate' -print -quit)
-          test -n "$MCU_MODEL_DIR"
-          python apps/mao/build_static_ort.py --source .ci/onnxruntime \
-            --output "$RUNNER_TEMP/ort-static" --version "$MCU_ORT_VERSION" --arch "${{ matrix.arch }}"
-          ORT_BUNDLE_ROOT="$RUNNER_TEMP/ort-static"
-          ORT_INCLUDE=$(find "$ORT_BUNDLE_ROOT" -type f -name onnxruntime_c_api.h -print -quit | xargs -r dirname)
-          mapfile -t ORT_LIBS < <(find "$ORT_BUNDLE_ROOT" -type f \( -name '*.lib' -o -name '*.a' \) \
-            ! -name 'mcu_ort.lib' ! -iname 'onnxruntime_providers_shared.lib' \
-            ! -iname 'libprotobuf-lite*.lib' ! -iname 'libprotoc*.lib' | sort)
-          test -n "$ORT_INCLUDE" && test "${#ORT_LIBS[@]}" -gt 0
-          ORT_SHA256=$(python -c "import json; print(json.load(open('$ORT_BUNDLE_ROOT/ort-static.json'))['sha256'])")
-          MODEL_SHA256=$(python -c "import hashlib,sys; h=hashlib.sha256(); h.update(open(sys.argv[1],'rb').read()); print(h.hexdigest())" "$MCU_MODEL_DIR/vision_v6.onnx")
+          key="${{ matrix.platform }}_${{ matrix.arch }}"
+          case "$key" in
+            windows_x64)
+              url="$MCU_RUNTIME_BUNDLE_URL_WINDOWS_X64"
+              sha256="$MCU_RUNTIME_BUNDLE_SHA256_WINDOWS_X64" ;;
+            macos_x64)
+              url="$MCU_RUNTIME_BUNDLE_URL_MACOS_X64"
+              sha256="$MCU_RUNTIME_BUNDLE_SHA256_MACOS_X64" ;;
+            macos_arm64)
+              url="$MCU_RUNTIME_BUNDLE_URL_MACOS_ARM64"
+              sha256="$MCU_RUNTIME_BUNDLE_SHA256_MACOS_ARM64" ;;
+            linux_x64)
+              url="$MCU_RUNTIME_BUNDLE_URL_LINUX_X64"
+              sha256="$MCU_RUNTIME_BUNDLE_SHA256_LINUX_X64" ;;
+            linux_arm64)
+              url="$MCU_RUNTIME_BUNDLE_URL_LINUX_ARM64"
+              sha256="$MCU_RUNTIME_BUNDLE_SHA256_LINUX_ARM64" ;;
+            *) echo "Unsupported MCU runtime matrix key: $key" >&2; exit 1 ;;
+          esac
+          test -n "$url" || { echo "Missing MCU runtime URL for $key" >&2; exit 1; }
+          test -n "$sha256" || { echo "Missing MCU runtime SHA-256 for $key" >&2; exit 1; }
           {
-            echo "MCU_V621_INT8_RESOURCE_DIR=$MCU_MODEL_DIR"
-            echo "MCU_ORT_BUNDLE_ROOT=$ORT_BUNDLE_ROOT"
-            echo "MCU_ORT_STATIC_ROOT=$ORT_INCLUDE"
-            echo "MCU_ORT_INCLUDE=$ORT_INCLUDE"
-            printf 'MCU_ORT_STATIC_LIBS='
-            (IFS=';'; printf '%s' "${ORT_LIBS[*]}")
-            printf '\n'
-            echo "MCU_ORT_STATIC_LIB=${ORT_LIBS[0]}"
-            echo "MCU_ORT_SHA256=$ORT_SHA256"
-            echo "MCU_MODEL_SHA256=$MODEL_SHA256"
-            echo "MCU_MODEL=$MCU_MODEL_DIR/vision_v6.onnx"
-            echo "MCU_COMBO_RELEASE=1"
-            echo "MAO_COMPUTER_USE_RUNTIME_REQUIRE_MCU=1"
-            echo "RUSTFLAGS=-C target-feature=+crt-static"
-            case "${{ matrix.platform }}" in
-              macos) echo "MCU_ORT_STATIC_PROVIDER_LIBS=c++" ;;
-              linux) echo "MCU_ORT_STATIC_PROVIDER_LIBS=stdc++" ;;
-              windows) echo "MCU_ORT_STATIC_PROVIDER_LIBS=" ;;
-            esac
+            echo "MCU_RUNTIME_BUNDLE_URL=$url"
+            echo "MCU_RUNTIME_BUNDLE_SHA256=$sha256"
           } >> "$GITHUB_ENV"
 
-      - name: Build MCU static library
+      - name: Download and validate prebuilt MCU runtime bundle
         shell: bash
         run: |
           set -euo pipefail
-          cargo build --manifest-path .ci/mcu/Cargo.toml --release --features ort,desktop
-          MCU_LIB=$(find .ci/mcu/target/release -type f \( -name mcu_core.lib -o -name libmcu_core.a \) -print -quit)
-          test -n "$MCU_LIB"
-          if [[ "${{ matrix.platform }}" == windows && "$MCU_LIB" == *.lib ]]; then
-            MCU_LINK_LIB="$RUNNER_TEMP/mcu_core_noversion.lib"
-            python apps/mao/strip_static_archive.py --input "$MCU_LIB" --output "$MCU_LINK_LIB"
-            MCU_LIB="$MCU_LINK_LIB"
-          fi
-          echo "MCU_RUNTIME_STATIC_LIB=$MCU_LIB" >> "$GITHUB_ENV"
+          python apps/mao/fetch_mcu_runtime.py \
+            --url "$MCU_RUNTIME_BUNDLE_URL" \
+            --sha256 "$MCU_RUNTIME_BUNDLE_SHA256" \
+            --platform "${{ matrix.platform }}" \
+            --arch "${{ matrix.arch }}" \
+            --output "$RUNNER_TEMP/mcu-runtime" \
+            --github-env "$GITHUB_ENV"
+          test ! -d .ci/mcu
+          test ! -d .ci/onnxruntime
 
       - name: Resolve version
         id: version
@@ -158,17 +140,10 @@ jobs:
       - name: Configure and build MAO library
         shell: bash
         run: |
-          : "${MCU_ORT_STATIC_ROOT:?Static ORT include root is missing}"
-          : "${MCU_ORT_BUNDLE_ROOT:?Static ORT bundle root is missing}"
-          : "${MCU_ORT_INCLUDE:?Set MCU_ORT_INCLUDE to the matching ONNX Runtime headers}"
-          : "${MCU_ORT_VERSION:?Set MCU_ORT_VERSION to the pinned ONNX Runtime version}"
-          : "${MCU_ORT_SHA256:?Set repository variable MCU_ORT_STATIC_SHA256}"
-          : "${MCU_MODEL_SHA256:?Set repository variable MCU_V14_INT8_MODEL_SHA256}"
-          : "${MCU_MODEL:?Set MCU_MODEL to the verified V1.4 INT8 model}"
-          python apps/mao/verify_static_runtime.py \
-            --root "$MCU_ORT_BUNDLE_ROOT" --include "$MCU_ORT_INCLUDE" --model "$MCU_MODEL" \
-            --ort-version "$MCU_ORT_VERSION" --ort-sha256 "$MCU_ORT_SHA256" \
-            --model-sha256 "$MCU_MODEL_SHA256" --output build/mao/mcu-runtime.json
+          : "${MCU_RUNTIME_STATIC_LIB:?Prebuilt MCU static library is missing}"
+          : "${MCU_RUNTIME_MANIFEST:?Prebuilt MCU runtime manifest is missing}"
+          mkdir -p build/mao
+          cp "$MCU_RUNTIME_MANIFEST" build/mao/mcu-runtime.json
           xmake f -c -p "${{ matrix.platform == 'macos' && 'macosx' || matrix.platform }}" \
             -a "${{ matrix.arch }}" -m release \
             --CROSSDESK_BUILD_DESKTOP=n --CROSSDESK_BUILD_CLI=n \
@@ -202,7 +177,6 @@ jobs:
         run: |
           set -euo pipefail
           test -f build/mao/mcu-runtime.json
-          test -f "$MCU_MODEL"
           OUT="dist/mao-computer-use-runtime-${{ matrix.platform }}-${{ matrix.arch }}-${VERSION}"
           mkdir -p "$OUT/include"
           LIB=$(find build -type f -name '${{ matrix.library }}' -print -quit)

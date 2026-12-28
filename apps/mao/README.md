@@ -28,24 +28,31 @@ bind object, `mao_computer_use_runtime_request` accepts one bounded JSON operati
 `mao_computer_use_runtime_free_response` plus `mao_computer_use_runtime_destroy` release library-owned
 memory. The ABI never exposes HWND, PID, process titles or window selection.
 
-Production staging is fail-closed for the single-DLL MCU build. It requires
-`MCU_ORT_STATIC_ROOT`, `MCU_ORT_BUNDLE_ROOT`, `MCU_ORT_INCLUDE`, `MCU_ORT_VERSION`, `MCU_ORT_SHA256`,
-`MCU_MODEL`, `MCU_MODEL_SHA256`, and `MCU_V621_INT8_RESOURCE_DIR`. The
-`MCU_ORT_STATIC_LIBS` list must contain every static archive selected from the
-verified ORT bundle. `MCU_ORT_BUNDLE_ROOT` must contain an
-`ort-static.json` receipt with schema `mao.ort-static/1`, while
-`MCU_ORT_STATIC_ROOT` and `MCU_ORT_INCLUDE` point to the matching installed
-headers and static archives. The bundle must contain no DLL, dylib or
-shared-object ORT runtime. The model must be the pinned V1.4 INT8 artifact.
-Missing inputs, digest mismatches or an external ONNX Runtime/provider
-dependency abort staging and CI. The final manifest records the ORT and model
-digests.
+Production staging is fail-closed for the single-DLL MCU build. The public
+CrossDesk workflow never checks out MCU or ONNX Runtime source. It downloads a
+platform-specific `tar.gz` bundle from the closed MCU release service and
+validates its SHA-256 and `mcu-runtime.json` before linking. The bundle contains
+only the precompiled MCU static archive, its link-safe Windows companion when
+needed, the ORT/model digests, provider list and license notices. Its manifest
+uses schema `mao.mcu.runtime/1`, declares `sourcePolicy: closed-binary-only`,
+and records the `version`, `sha256`, `modelSha256`, `providers`, `platform`,
+`arch`, `staticLibrary` and `linkLibrary` fields. ORT and the V1.4 INT8 model
+are already statically linked into the MCU archive, then CrossDesk links that
+archive into the final MAO DLL. The final dependency receipt rejects any
+external ONNX Runtime, CUDA, DirectML or CoreML library.
 
-The local Windows build keeps the verified ORT build tree and installed static
-archives under `build/mao/ort-static/windows-amd64`. Reuse that bundle without
-recompiling by running `python apps/mao/build_static_ort.py --source .ci/onnxruntime --output build/mao/ort-static/windows-amd64 --reuse`.
-The combined DLL and MCU link archives are retained under
-`build/mao/release/windows-amd64`.
+Use `python apps/mao/fetch_mcu_runtime.py` to validate a bundle locally. The
+CI workflow reads these repository variables for each matrix entry
+`MCU_RUNTIME_BUNDLE_URL_<PLATFORM>_<ARCH>` and
+`MCU_RUNTIME_BUNDLE_SHA256_<PLATFORM>_<ARCH>`, with an optional
+`MCU_RUNTIME_BUNDLE_TOKEN` secret for a private binary endpoint. No MCU source,
+model file or ORT build tree enters the CrossDesk checkout or its source
+archive. The resulting dynamic library, import library, header and runtime
+manifest are retained as release assets and as GitHub build artifacts.
+
+The local Windows build keeps the combined DLL and MCU link archives under
+`build/mao/release/windows-amd64`. Reuse those verified artifacts rather than
+recompiling them when iterating on MAO-only changes.
 
 Build the MAO component separately from the desktop GUI. The target links the fork's existing CrossDesk wire implementation. It does not require Slint, a public directory, a listener or a saved profile. Windows, macOS and Linux use the existing CrossDesk screen-capture and input backends through a GUI-free host adapter. The MAO host exposes display-scoped capabilities. It never selects or authorizes an application window.
 

@@ -24,6 +24,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from windows_process import WINDOWLESS_SUBPROCESS_KWARGS
+from fetch_mcu_runtime import normalize_digest, verify_manifest
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCES = [
@@ -36,6 +37,7 @@ SOURCES = [
     "apps/mao/check_test_processes.py",
     "apps/mao/verify_static_runtime.py",
     "apps/mao/build_static_ort.py",
+    "apps/mao/fetch_mcu_runtime.py",
     "apps/mao/test_static_runtime.py", "apps/mao/test_vdd_owner.py",
     "include/mao_computer_use_runtime.h", "apps/mao/mao_computer_use_runtime.cpp",
     "apps/mao/mao_computer_use_runtime.def", "apps/mao/mao_computer_use_runtime_vdd.rc",
@@ -96,8 +98,22 @@ def artifact_name(platform_name, kind="library"):
             "linux": "libmao-computer-use-runtime.so"}[platform_name]
 
 
-def require_static_runtime():
-    """Require verified MCU/ORT inputs for every production library stage."""
+def require_static_runtime(platform_name, arch):
+    """Require a verified prebuilt MCU runtime for every production library stage."""
+    runtime_manifest = os.environ.get("MCU_RUNTIME_MANIFEST")
+    runtime_library = os.environ.get("MCU_RUNTIME_STATIC_LIB")
+    if runtime_manifest and runtime_library:
+        manifest_path = Path(runtime_manifest).resolve()
+        library_path = Path(runtime_library).resolve()
+        bundle_platform = {"win32": "windows", "darwin": "macos", "linux": "linux"}[platform_name]
+        manifest = verify_manifest(manifest_path, bundle_platform, arch)
+        require(library_path.is_file(), "MCU_RUNTIME_STATIC_LIB does not exist")
+        require(library_path == (manifest_path.parent / manifest["linkLibrary"]).resolve(),
+                "MCU_RUNTIME_STATIC_LIB does not match the MCU runtime manifest")
+        return manifest
+
+    # Keep the old local-only path usable while developers migrate to the
+    # closed binary bundle. The public GitHub workflow never uses this branch.
     required = ("MCU_ORT_STATIC_ROOT", "MCU_ORT_BUNDLE_ROOT", "MCU_ORT_INCLUDE", "MCU_ORT_VERSION",
                 "MCU_ORT_STATIC_LIBS", "MCU_ORT_SHA256", "MCU_MODEL", "MCU_MODEL_SHA256",
                 "MCU_V621_INT8_RESOURCE_DIR")
@@ -115,6 +131,12 @@ def require_static_runtime():
     except subprocess.CalledProcessError as error:
         detail = error.stderr.decode("utf8", "replace") if error.stderr else str(error)
         raise RuntimeError("static MCU/ORT validation failed: " + detail) from error
+    return {
+        "version": os.environ["MCU_ORT_VERSION"],
+        "sha256": normalize_digest(os.environ["MCU_ORT_SHA256"]),
+        "modelSha256": normalize_digest(os.environ["MCU_MODEL_SHA256"]),
+        "providers": os.environ.get("MCU_ORT_PROVIDERS", "CPUExecutionProvider").split(","),
+    }
 
 
 def windows_dependencies(binary):
@@ -232,12 +254,11 @@ def main():
                         help="prebuilt host from a matching xmake/CI build")
     args = parser.parse_args()
     artifact_kind = args.artifact_kind
-    if artifact_kind == "library":
-        require_static_runtime()
     platform_name = args.platform or current_platform()
     arch = args.arch or current_arch()
     require(platform_name != "darwin" or arch != "ia32", "macOS does not support ia32 host staging")
     require(platform_name != "linux" or arch != "ia32", "Linux does not support ia32 host staging")
+    mcu_runtime = require_static_runtime(platform_name, arch) if artifact_kind == "library" else None
     download_url = validate_download_url(args.download_url)
     require(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", args.version), "Invalid version")
     require(0 < args.sequence < 2**53, "Invalid channel sequence")
@@ -309,10 +330,10 @@ def main():
         if artifact_kind == "library":
             manifest["abi"] = "mao-computer-use-runtime/1"
             manifest["mcu"] = {
-                "version": os.environ["MCU_ORT_VERSION"],
-                "ortSha256": "sha256:" + os.environ["MCU_ORT_SHA256"].lower(),
-                "modelSha256": "sha256:" + os.environ["MCU_MODEL_SHA256"].lower(),
-                "providers": os.environ.get("MCU_ORT_PROVIDERS", "CPUExecutionProvider").split(","),
+                "version": mcu_runtime["version"],
+                "ortSha256": "sha256:" + normalize_digest(str(mcu_runtime["sha256"])),
+                "modelSha256": "sha256:" + normalize_digest(str(mcu_runtime["modelSha256"])),
+                "providers": mcu_runtime["providers"],
             }
         (stage / "manifest.unsigned.json").write_bytes(
             json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode())
