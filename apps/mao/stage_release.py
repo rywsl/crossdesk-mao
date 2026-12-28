@@ -26,7 +26,7 @@ from windows_process import WINDOWLESS_SUBPROCESS_KWARGS
 ROOT = Path(__file__).resolve().parents[2]
 SOURCES = [
     "LICENSE", "apps/mao/README.md", "apps/mao/host.cpp", "apps/mao/application_provider.h", "apps/mao/consent.h",
-    "apps/mao/session.h", "apps/mao/window.h", "apps/mao/posix_desktop.cpp",
+    "apps/mao/session.h", "apps/mao/window.h", "apps/mao/display_desktop.h", "apps/mao/display_desktop.cpp", "apps/mao/posix_desktop.cpp",
     "apps/mao/posix_desktop.h", "apps/mao/window_fixture.cpp", "apps/mao/verify.py",
     "apps/mao/verify_web_selection.py",
     "apps/mao/stage_release.py", "apps/mao/release_verify.py",

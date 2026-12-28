@@ -1,0 +1,238 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "display_desktop.h"
+
+#ifdef _WIN32
+
+#include <algorithm>
+#include <chrono>
+#include <iomanip>
+#include <sstream>
+#include <stdexcept>
+#include <thread>
+
+#include <libyuv.h>
+
+namespace crossdesk::mao {
+namespace {
+
+std::uint64_t Fnv1a(const std::string& value) {
+  std::uint64_t hash = 1469598103934665603ull;
+  for (unsigned char byte : value) {
+    hash ^= byte;
+    hash *= 1099511628211ull;
+  }
+  return hash;
+}
+
+std::string SafeLabel(std::string value) {
+  for (char& c : value) {
+    if (c == '\r' || c == '\n') c = ' ';
+  }
+  if (value.empty()) value = "显示器";
+  if (value.size() > 160) value.resize(160);
+  return value;
+}
+
+}  // namespace
+
+std::string WindowsDesktop::Hex(std::uint64_t value) {
+  std::ostringstream output;
+  output << std::hex << std::setfill('0') << std::setw(16) << value;
+  return output.str();
+}
+
+std::string WindowsDesktop::DisplayKey(const DisplayInfo& display, std::size_t index) {
+  std::ostringstream value;
+  value << display.name << '\n' << display.left << ',' << display.top << ','
+        << display.right << ',' << display.bottom << ',' << display.is_primary << '\n'
+        << index;
+  return "display-" + Hex(Fnv1a(value.str()));
+}
+
+std::string WindowsDesktop::Base64(const unsigned char* data, std::size_t size) {
+  static constexpr char alphabet[] =
+      "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  std::string result;
+  result.reserve((size + 2) / 3 * 4);
+  for (std::size_t i = 0; i < size; i += 3) {
+    const auto a = data[i];
+    const auto b = i + 1 < size ? data[i + 1] : 0;
+    const auto c = i + 2 < size ? data[i + 2] : 0;
+    result.push_back(alphabet[a >> 2]);
+    result.push_back(alphabet[((a & 3) << 4) | (b >> 4)]);
+    result.push_back(i + 1 < size ? alphabet[((b & 15) << 2) | (c >> 6)] : '=');
+    result.push_back(i + 2 < size ? alphabet[c & 63] : '=');
+  }
+  return result;
+}
+
+WindowsDesktop::WindowsDesktop() {
+  capturer_ = std::unique_ptr<ScreenCapturer>(ScreenCapturerFactory().Create());
+  if (!capturer_) throw std::runtime_error("screen_capture_unavailable");
+  const auto callback = [this](unsigned char* data, int size, int width, int height,
+                               const char* stream_id,
+                               const MiniRtcNativeVideoFrame* native_frame) {
+    OnFrame(data, size, width, height, stream_id, native_frame);
+  };
+  if (capturer_->Init(30, callback) != 0)
+    throw std::runtime_error("SCREEN_CAPTURE_PERMISSION_REQUIRED");
+  initialized_ = true;
+  if (capturer_->Start(true) != 0)
+    throw std::runtime_error("SCREEN_CAPTURE_PERMISSION_REQUIRED");
+  running_ = true;
+  RebuildDisplays();
+  if (displays_.empty()) throw std::runtime_error("DISPLAY_UNAVAILABLE");
+  mouse_ = std::unique_ptr<MouseController>(
+      static_cast<MouseController*>(DeviceControllerFactory().Create(DeviceControllerFactory::Mouse)));
+  keyboard_ = std::unique_ptr<KeyboardCapturer>(
+      static_cast<KeyboardCapturer*>(DeviceControllerFactory().Create(DeviceControllerFactory::Keyboard)));
+  if (!mouse_ || !keyboard_ || mouse_->Init(native_displays_) != 0)
+    throw std::runtime_error("UI_AUTOMATION_UNAVAILABLE");
+}
+
+WindowsDesktop::~WindowsDesktop() {
+  Release();
+  if (capturer_) {
+    capturer_->Stop();
+    capturer_->Destroy();
+  }
+  if (mouse_) mouse_->Destroy();
+}
+
+void WindowsDesktop::RebuildDisplays() {
+  native_displays_ = capturer_->GetDisplayInfoList();
+  displays_.clear();
+  std::string revision_input;
+  for (std::size_t index = 0; index < native_displays_.size(); ++index) {
+    const auto& display = native_displays_[index];
+    DisplayDescriptor descriptor;
+    descriptor.key = DisplayKey(display, index);
+    descriptor.label = SafeLabel(display.name);
+    descriptor.kind = display.name.find("Virtual") != std::string::npos ||
+                              display.name.find("virtual") != std::string::npos ||
+                              display.name == kCrossDeskVirtualDisplayName
+                          ? "virtual"
+                          : "physical";
+    descriptor.primary = display.is_primary;
+    descriptor.left = display.left;
+    descriptor.top = display.top;
+    descriptor.width = display.width;
+    descriptor.height = display.height;
+    displays_.push_back(descriptor);
+    revision_input += descriptor.key + '|' + descriptor.label + '|' + descriptor.kind +
+                      '|' + std::to_string(descriptor.left) + ',' +
+                      std::to_string(descriptor.top) + ',' + std::to_string(descriptor.width) +
+                      ',' + std::to_string(descriptor.height) + ';';
+  }
+  revision_ = "display-rev-" + Hex(Fnv1a(revision_input));
+}
+
+bool WindowsDesktop::Select(const std::string& key) {
+  const auto found = std::find_if(displays_.begin(), displays_.end(),
+                                  [&](const auto& item) { return item.key == key; });
+  if (found == displays_.end()) throw std::runtime_error("DISPLAY_NOT_FOUND");
+  const auto index = static_cast<int>(std::distance(displays_.begin(), found));
+  if (capturer_->SwitchTo(index) != 0) throw std::runtime_error("DISPLAY_UNAVAILABLE");
+  display_index_ = index;
+  {
+    std::lock_guard lock(mutex_);
+    frame_.clear();
+    frame_width_ = 0;
+    frame_height_ = 0;
+  }
+  frame_ready_.notify_all();
+  return true;
+}
+
+void WindowsDesktop::OnFrame(unsigned char* data, int size, int width, int height,
+                             const char*, const MiniRtcNativeVideoFrame* native_frame) {
+  if (display_index_ < 0 || width <= 0 || height <= 0 ||
+      static_cast<std::size_t>(width) * static_cast<std::size_t>(height) > 16'777'216) return;
+  const auto required = static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 3 / 2;
+  std::vector<unsigned char> converted(static_cast<std::size_t>(width) * height * 4);
+  if ((!data || size < static_cast<int>(required)) && native_frame && native_frame->owner &&
+      native_frame->copy_to_nv12) {
+    auto nv12 = std::vector<unsigned char>(required);
+    if (native_frame->copy_to_nv12(native_frame->owner, nv12.data(), required) != 0) return;
+    if (libyuv::NV12ToARGB(nv12.data(), width, nv12.data() + static_cast<std::size_t>(width) * height,
+                           width, converted.data(), width * 4, width, height) != 0) return;
+  } else {
+    if (!data || size < static_cast<int>(required)) return;
+    if (libyuv::NV12ToARGB(data, width, data + static_cast<std::size_t>(width) * height,
+                           width, converted.data(), width * 4, width, height) != 0) return;
+  }
+  {
+    std::lock_guard lock(mutex_);
+    frame_ = std::move(converted);
+    frame_width_ = width;
+    frame_height_ = height;
+  }
+  frame_ready_.notify_all();
+}
+
+Json WindowsDesktop::Capture() {
+  if (display_index_ < 0) throw std::runtime_error("DISPLAY_SELECTION_REQUIRED");
+  if (!running_) {
+    if (capturer_->Start(true) != 0) throw std::runtime_error("SCREEN_CAPTURE_PERMISSION_REQUIRED");
+    running_ = true;
+  }
+  std::unique_lock lock(mutex_);
+  if (!frame_ready_.wait_for(lock, std::chrono::seconds(3), [&] { return !frame_.empty(); }))
+    throw std::runtime_error("capture_timeout");
+  const auto width = frame_width_;
+  const auto height = frame_height_;
+  return {{"width", width}, {"height", height}, {"format", "bgrx32"},
+          {"pixels", Base64(frame_.data(), frame_.size())}};
+}
+
+bool WindowsDesktop::Input(const RemoteAction& action) {
+  if (display_index_ < 0) return false;
+  if (!running_) {
+    if (capturer_->Start(true) != 0) return false;
+    running_ = true;
+  }
+  if (action.type == ControlType::mouse)
+    return mouse_->SendMouseCommand(action, display_index_) == 0;
+  if (action.type == ControlType::text_input)
+    return keyboard_->SendTextCommand(action.text) == 0;
+  if (action.type != ControlType::keyboard) return false;
+  const bool down = action.k.flag == KeyFlag::key_down;
+  const auto key = std::make_tuple(action.k.key_value, action.k.scan_code, action.k.extended);
+  if (!down && !pressed_keys_.count(key)) return false;
+  if (keyboard_->SendKeyboardCommand(static_cast<int>(action.k.key_value), down,
+                                     action.k.scan_code, action.k.extended) != 0) return false;
+  if (down) pressed_keys_.insert(key);
+  else pressed_keys_.erase(key);
+  return true;
+}
+
+bool WindowsDesktop::Release() {
+  bool ok = true;
+  if (keyboard_) {
+    for (const auto& [key, scan_code, extended] : pressed_keys_)
+      ok = keyboard_->SendKeyboardCommand(static_cast<int>(key), false, scan_code, extended) == 0 && ok;
+  }
+  pressed_keys_.clear();
+  if (mouse_) ok = mouse_->ReleasePressedButtons() == kAllMouseButtons && ok;
+  return ok;
+}
+
+void WindowsDesktop::Pause() {
+  if (!capturer_ || !running_) return;
+  capturer_->Stop();
+  running_ = false;
+  Release();
+  std::lock_guard lock(mutex_);
+  frame_.clear();
+  frame_width_ = 0;
+  frame_height_ = 0;
+}
+
+bool WindowsDesktop::Current() const {
+  std::lock_guard lock(mutex_);
+  return initialized_ && running_ && display_index_ >= 0 && !frame_.empty();
+}
+
+}  // namespace crossdesk::mao
+
+#endif

@@ -2,6 +2,9 @@
 #include "window.h"
 #include "consent.h"
 #include "application_provider.h"
+#ifdef _WIN32
+#include "display_desktop.h"
+#endif
 #include <future>
 #include <functional>
 #include <memory>
@@ -283,7 +286,174 @@ static std::string SafeSelectionError(const std::runtime_error& error) {
 #endif
 
 #ifdef _WIN32
+static Json DisplayInventory(const WindowsDesktop& desktop) {
+  Json displays = Json::array();
+  for (const auto& display : desktop.displays()) {
+    displays.push_back({{"key", display.key}, {"label", display.label},
+                        {"kind", display.kind}, {"primary", display.primary},
+                        {"left", display.left}, {"top", display.top},
+                        {"width", display.width}, {"height", display.height}});
+  }
+  return displays;
+}
+
+static int RunDisplayHost() {
+  Require(GetFileType(GetStdHandle(STD_INPUT_HANDLE)) == FILE_TYPE_PIPE &&
+              GetFileType(GetStdHandle(STD_OUTPUT_HANDLE)) == FILE_TYPE_PIPE,
+          "private_pipe_required");
+  _setmode(_fileno(stdout), _O_BINARY);
+  SetProcessDPIAware();
+  Json config;
+  Require(Read(config) && config.value("op", "") == "bind", "binding_required");
+  Require(!config.contains("window") && !config.contains("selection"),
+          "display_selection_unsupported");
+  Session session(config);
+  ApplicationBroker applications(config.value("applications", Json::object()), {},
+                                 RequestParentApplicationProvider);
+  WindowsDesktop desktop;
+  std::mutex lock;
+  std::atomic<bool> done{false};
+  std::atomic<bool> selected{false};
+  std::promise<bool> ready;
+  auto started = ready.get_future();
+  std::thread watchdog([&] {
+    bool emergency_registered = false;
+    try {
+      Require(RegisterHotKey(nullptr, 2, MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, VK_F12),
+              "shortcut_unavailable");
+      emergency_registered = true;
+    } catch (...) {
+      ready.set_value(false);
+      return;
+    }
+    ready.set_value(true);
+    while (!done.load()) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(50));
+      std::lock_guard guard(lock);
+      MSG message;
+      while (PeekMessageW(&message, nullptr, WM_HOTKEY, WM_HOTKEY, PM_REMOVE)) {
+        if (message.wParam == 2) {
+          session.Revoke();
+          desktop.Release();
+          ExitProcess(0);
+        }
+      }
+      if (session.Expire(Clock::now())) desktop.Release();
+    }
+    if (emergency_registered) UnregisterHotKey(nullptr, 2);
+  });
+  if (!started.get()) {
+    watchdog.join();
+    throw std::runtime_error("emergency_stop_unavailable");
+  }
+  const auto revision = desktop.revision();
+  std::cout << Json{{"ok", true}, {"protocol", "mao.crossdesk.local/1"},
+                    {"epoch", 1}, {"mode", "display_inventory"},
+                    {"targetScope", "display"}, {"windowTargets", false},
+                    {"displayRevision", revision},
+                    {"displays", DisplayInventory(desktop)}}
+                   .dump()
+            << std::endl;
+  try {
+    Json msg;
+    while (Read(msg)) {
+      Json reply;
+      bool quit = false;
+      {
+        std::unique_lock guard(lock);
+        try {
+          if (session.Expire(Clock::now())) desktop.Release();
+          const auto op = msg.at("op").get<std::string>();
+          if (op == "revoke") {
+            session.Revoke();
+            quit = true;
+            Require(desktop.Release(), "release_unconfirmed");
+          } else {
+            session.Check(msg);
+            if (op == "list_displays" || op == "displays") {
+              reply = {{"mode", selected.load() ? "watch" : "display_inventory"},
+                       {"targetScope", "display"}, {"windowTargets", false},
+                       {"displayRevision", desktop.revision()},
+                       {"displays", DisplayInventory(desktop)}};
+            } else if (op == "select_display" || op == "attach_display" || op == "select") {
+              Require(msg.contains("displayKey") && msg.at("displayKey").is_string(),
+                      "display_key_required");
+              Require(!msg.contains("displayRevision") ||
+                          msg.at("displayRevision") == desktop.revision(),
+                      "display_revision_stale");
+              desktop.Select(msg.at("displayKey").get<std::string>());
+              selected = true;
+              reply = {{"mode", "watch"}, {"targetScope", "display"},
+                       {"windowTargets", false}, {"displayKey", msg.at("displayKey")},
+                       {"displayRevision", desktop.revision()}};
+            } else {
+              Require(selected.load(), "display_selection_required");
+              if (op == "capture") {
+                guard.unlock();
+                try { reply = desktop.Capture(); }
+                catch (...) { guard.lock(); throw; }
+                guard.lock();
+                session.Check(msg);
+                reply["frame"] = session.Captured(Clock::now());
+              } else if (op == "grant") {
+                session.Grant(msg, Clock::now());
+              } else if (op == "pause") {
+                session.Fence();
+                desktop.Pause();
+              } else if (op == "heartbeat") {
+                session.Authorize(msg, Clock::now(), false);
+              } else if (op == "input") {
+                auto action = Decode(msg.at("packet"));
+                session.Authorize(msg, Clock::now(), true);
+                if (!desktop.Input(action)) {
+                  session.Revoke();
+                  desktop.Release();
+                  throw std::runtime_error("effect_unknown");
+                }
+                reply["status"] = "dispatched";
+              } else if (op == "application.catalog") {
+                Require(!session.active(), "application_control_busy");
+                guard.unlock();
+                try { reply.update(applications.Catalog(msg)); }
+                catch (...) { guard.lock(); throw; }
+                guard.lock();
+                session.Check(msg);
+              } else if (op == "application.call") {
+                Require(!session.active(), "application_control_busy");
+                guard.unlock();
+                try { reply.update(applications.Call(msg)); }
+                catch (...) { guard.lock(); throw; }
+                guard.lock();
+                session.Check(msg);
+              } else {
+                throw std::runtime_error("unsupported_operation");
+              }
+            }
+          }
+          reply["ok"] = true;
+        } catch (const std::runtime_error& error) {
+          reply = {{"ok", false}, {"error", error.what()}};
+        } catch (...) {
+          reply = {{"ok", false}, {"error", "invalid_request"}};
+        }
+        reply["epoch"] = session.epoch();
+        reply["writer"] = session.writer();
+        quit = quit || session.revoked();
+      }
+      std::cout << reply.dump() << std::endl;
+      if (quit || !std::cout) break;
+    }
+  } catch (...) {
+  }
+  done = true;
+  watchdog.join();
+  return desktop.Release() ? 0 : 2;
+}
+
 static int Run() {
+#if !defined(MAO_TEST_WINDOW)
+  return RunDisplayHost();
+#else
   // Only a pair of parent-owned pipes is supported. No TCP listener,
   // autonomous startup, command execution or shared CrossDesk profile.
   Require(GetFileType(GetStdHandle(STD_INPUT_HANDLE)) == FILE_TYPE_PIPE &&

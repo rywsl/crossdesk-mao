@@ -1,0 +1,80 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+
+#ifdef _WIN32
+
+#include "session.h"
+#include "device_controller_factory.h"
+#include "screen_capturer_factory.h"
+
+#include <condition_variable>
+#include <cstdint>
+#include <memory>
+#include <mutex>
+#include <set>
+#include <string>
+#include <tuple>
+#include <vector>
+
+namespace crossdesk::mao {
+
+struct DisplayDescriptor {
+  std::string key;
+  std::string label;
+  std::string kind;
+  bool primary = false;
+  int left = 0;
+  int top = 0;
+  int width = 0;
+  int height = 0;
+};
+
+// Windows display adapter for the MAO host. It uses the same capture and
+// input backends as the CrossDesk desktop client, while keeping native display
+// handles inside the host process. The parent only sees opaque display keys.
+class WindowsDesktop {
+ public:
+  WindowsDesktop();
+  ~WindowsDesktop();
+
+  WindowsDesktop(const WindowsDesktop&) = delete;
+  WindowsDesktop& operator=(const WindowsDesktop&) = delete;
+
+  const std::vector<DisplayDescriptor>& displays() const { return displays_; }
+  std::string revision() const { return revision_; }
+  bool Select(const std::string& key);
+  Json Capture();
+  bool Input(const RemoteAction& action);
+  bool Release();
+  void Pause();
+  bool Current() const;
+
+ private:
+  void OnFrame(unsigned char* data, int size, int width, int height,
+               const char* stream_id,
+               const MiniRtcNativeVideoFrame* native_frame);
+  void RebuildDisplays();
+  static std::string DisplayKey(const DisplayInfo& display, std::size_t index);
+  static std::string Hex(std::uint64_t value);
+  static std::string Base64(const unsigned char* data, std::size_t size);
+
+  std::unique_ptr<ScreenCapturer> capturer_;
+  std::unique_ptr<MouseController> mouse_;
+  std::unique_ptr<KeyboardCapturer> keyboard_;
+  std::vector<DisplayInfo> native_displays_;
+  std::vector<DisplayDescriptor> displays_;
+  std::string revision_;
+  int display_index_ = -1;
+  mutable std::mutex mutex_;
+  std::condition_variable frame_ready_;
+  std::vector<unsigned char> frame_;
+  int frame_width_ = 0;
+  int frame_height_ = 0;
+  bool initialized_ = false;
+  bool running_ = false;
+  std::set<std::tuple<std::size_t, std::uint32_t, bool>> pressed_keys_;
+};
+
+}  // namespace crossdesk::mao
+
+#endif

@@ -170,6 +170,11 @@ if has_config("CROSSDESK_BUILD_MAO") then
         add_deps("crossdesk_wire")
         add_files(path.join(source_dir, "apps/mao/host.cpp"))
         if is_plat("windows") then
+            add_deps("screen_capturer", "device_controller")
+            add_packages("libyuv")
+            add_files(path.join(source_dir, "apps/mao/display_desktop.cpp"))
+            add_includedirs(path.join(source_dir, "apps/desktop/src/device_controller"),
+                path.join(source_dir, "apps/desktop/src/screen_capturer"))
             add_syslinks("user32", "gdi32", "crypt32", "shell32")
         else
             add_deps("screen_capturer", "device_controller")
