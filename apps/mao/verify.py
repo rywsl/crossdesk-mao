@@ -29,7 +29,7 @@ if release.is_file() and release.resolve() != Path(host_path).resolve():
     }
     attempt = subprocess.run([str(release)], input=json.dumps({**target, "op":"bind",
         "protocol":"mao.crossdesk.local/1", "window":window})+"\n", text=True, capture_output=True, timeout=3, **hidden)
-    assert attempt.returncode == 1 and json.loads(attempt.stdout)["error"] == "local_selection_required"
+    assert attempt.returncode == 1 and json.loads(attempt.stdout)["error"] == "display_selection_unsupported"
 foreground = ui.GetForegroundWindow()
 class Point(ctypes.Structure):
     _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
