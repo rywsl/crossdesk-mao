@@ -150,6 +150,11 @@ if build_desktop then
         path.join(source_dir, "deps/thirdparty"))
     setup_targets()
 elseif build_mao_native then
+    -- The GUI-free MAO host still reuses the native capture, MiniRTC and
+    -- platform packages. Load the same recipes as the desktop target so the
+    -- standalone host can be configured and built on every supported OS.
+    includes(path.join(source_dir, "deps/submodules"),
+        path.join(source_dir, "deps/thirdparty"))
     setup_targets()
 end
 
@@ -165,6 +170,38 @@ if build_cli then
 end
 
 if has_config("CROSSDESK_BUILD_MAO") then
+    target("mao-crossdesk-library")
+        set_kind("shared")
+        set_basename("mao-crossdesk")
+        add_defines("MAO_CROSSDESK_BUILD")
+        add_deps("crossdesk_wire", "screen_capturer", "device_controller")
+        add_packages("libyuv")
+        add_files(path.join(source_dir, "apps/mao/mao_crossdesk.cpp"))
+        if is_plat("windows") then
+            add_files(path.join(source_dir, "apps/mao/display_desktop.cpp"))
+            add_includedirs(path.join(source_dir, "apps/desktop/src/device_controller"),
+                path.join(source_dir, "apps/desktop/src/screen_capturer"))
+            add_syslinks("user32", "gdi32", "crypt32", "shell32")
+        else
+            add_files(path.join(source_dir, "apps/mao/posix_desktop.cpp"))
+            add_includedirs(path.join(source_dir, "apps/desktop/src/device_controller"),
+                path.join(source_dir, "apps/desktop/src/screen_capturer"))
+        end
+        add_includedirs(path.join(source_dir, "include"), {public = true})
+        add_headerfiles(path.join(source_dir, "include/mao_crossdesk.h"), {install = false})
+        if is_plat("windows") then
+            add_shflags("/DEF:" .. path.join(source_dir, "apps/mao/mao_crossdesk.def"), {force = true})
+        elseif is_plat("linux", "macosx") then
+            add_cxflags("-fvisibility=hidden", "-fvisibility-inlines-hidden")
+        end
+    target_end()
+    target("mao-crossdesk-library-smoke")
+        set_default(false)
+        set_kind("binary")
+        add_deps("mao-crossdesk-library")
+        add_files(path.join(source_dir, "apps/mao/mao_crossdesk_smoke.cpp"))
+        add_includedirs(path.join(source_dir, "include"))
+    target_end()
     target("mao-crossdesk-host")
         set_kind("binary")
         add_deps("crossdesk_wire")

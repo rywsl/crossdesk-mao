@@ -1,0 +1,6 @@
+LIBRARY mao-crossdesk
+EXPORTS
+    mao_crossdesk_create
+    mao_crossdesk_request
+    mao_crossdesk_free_response
+    mao_crossdesk_destroy
