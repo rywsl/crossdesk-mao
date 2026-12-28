@@ -85,6 +85,25 @@ jobs:
             --CROSSDESK_BUILD_MAO=y --USE_CUDA=false -y
           xmake b -v mao-crossdesk-library
 
+      - name: Build and run dynamic library smoke test
+        shell: bash
+        run: |
+          set -euo pipefail
+          xmake b -v mao-crossdesk-library-smoke
+          SMOKE=$(find build -type f \( -name 'mao-crossdesk-library-smoke' -o -name 'mao-crossdesk-library-smoke.exe' \) -print -quit)
+          test -n "$SMOKE"
+          case "${{ matrix.platform }}" in
+            windows)
+              PATH="$(dirname "$SMOKE"):$PATH" "$SMOKE"
+              ;;
+            macos)
+              DYLD_LIBRARY_PATH="$(dirname "$SMOKE")${DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PATH}" "$SMOKE"
+              ;;
+            linux)
+              LD_LIBRARY_PATH="$(dirname "$SMOKE")${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" "$SMOKE"
+              ;;
+          esac
+
       - name: Package library, header, checksums and source archive
         id: package
         shell: bash
@@ -202,6 +221,19 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          find release -type f -print0 | while IFS= read -r -d '' file; do cp "$file" "$(basename "$file")"; done
-          mapfile -t files < <(find . -maxdepth 1 -type f -print)
+          mapfile -t packages < <(find release -mindepth 1 -maxdepth 1 -type d -print | sort)
+          test "${#packages[@]}" -gt 0
+          files=()
+          for package in "${packages[@]}"; do
+            archive="$(basename "$package").tar.gz"
+            tar -czf "$archive" -C "$package" .
+            files+=("$archive")
+            library=$(find "$package" -maxdepth 1 -type f \( -name '*.dll' -o -name '*.dylib' -o -name '*.so' \) -print -quit)
+            test -n "$library"
+            direct="$(basename "$package")-$(basename "$library")"
+            cp "$library" "$direct"
+            files+=("$direct")
+          done
+          sha256sum "${files[@]}" > MAO-LIBRARY-SHA256SUMS
+          files+=(MAO-LIBRARY-SHA256SUMS)
           gh release create "$GITHUB_REF_NAME" --generate-notes "${files[@]}"

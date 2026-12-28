@@ -60,20 +60,21 @@ Run the production host with `--self-test` to check the wire decoder, initial wa
 
 ## Cross-platform candidate staging
 
-Use the existing MinGW and nlohmann_json build environment. Run the following from a committed checkout. Choose an unused version directory, a sequence above the current signed channel and a future UTC expiry.
+Use the existing xmake and nlohmann_json build environment. Run the following from a committed checkout. The default and production artifact kind is `library`. Choose an unused version directory, a sequence above the current signed channel and a future UTC expiry.
 
 ```sh
 python apps/mao/stage_release.py build/mao/releases --version 0.1.0-rc.1 --sequence 1 --expires 2027-01-31T00:00:00Z
 ```
 
-On a target Windows, macOS or Linux host, the script uses the native `xmake` `mao-crossdesk-host` target. Windows MinGW remains a fallback when xmake is unavailable. A prebuilt matching binary can still be supplied with `--binary`.
+On a target Windows, macOS or Linux host, the script uses the native `xmake` `mao-crossdesk-library` target. Windows MinGW remains a fallback only for the development `host` adapter when xmake is unavailable. A prebuilt matching dynamic library can still be supplied with `--binary`.
 
 ```sh
 python apps/mao/stage_release.py build/mao/releases --version 0.1.0-rc.1 --sequence 1 \
-  --expires 2027-01-31T00:00:00Z --download-url https://downloads.example.invalid/mao/0.1.0-rc.1/mao-crossdesk-host
+  --platform win32 --arch x64 --binary build/mao/mao-crossdesk.dll \
+  --expires 2027-01-31T00:00:00Z --download-url https://github.com/example/crossdesk-mao/releases/download/mao-v0.1.0-rc.1/mao-crossdesk.dll
 ```
 
-The stage checks imports or native dependencies, runs offline preflight and includes corresponding source plus notices. The test executable and credentials are excluded from the release artifact. The version directory contains the executable, source-and-notices.zip, canonical manifest bytes, `publication.json` and an unsigned envelope template. `publication.json` records the S3/COS/HTTPS provider and explicit `signature.status` and `uploadReceipt.status` fields. An unsigned candidate keeps both states at `missing` and can never be `ready`. Keep signing and publication separate. If the binary receives an OS signature, recompute size and SHA-256 before signing the manifest. Use an Ed25519 signature over the final manifest, then provide MAO with the manifest object, Base64 signature and HTTPS download URL. The optional `--fallback` accepts an explicitly approved prior host digest. A candidate alone cannot authorize activation.
+The stage checks imports or native dependencies and includes corresponding source plus notices. A library candidate records its ABI and is validated by the CI smoke target `mao-crossdesk-library-smoke`. The development host adapter can still run its offline preflight when `--artifact-kind host` is selected. The test executable and credentials are excluded from the production artifact. The version directory contains the dynamic library, source-and-notices.zip, canonical manifest bytes, `publication.json` and an unsigned envelope template. `publication.json` records the S3/COS/HTTPS provider and explicit `signature.status` and `uploadReceipt.status` fields. An unsigned candidate keeps both states at `missing` and can never be `ready`. Keep signing and publication separate. If the binary receives an OS signature, recompute size and SHA-256 before signing the manifest. Use an Ed25519 signature over the final manifest, then provide MAO with the manifest object, Base64 signature and HTTPS download URL. The optional `--fallback` accepts an explicitly approved prior library digest. A candidate alone cannot authorize activation.
 
 Verify a staged candidate independently before handing it to the signing and publication systems.
 
