@@ -19,6 +19,10 @@
 #include <cstdlib>
 #endif
 #ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
 #include <fcntl.h>
 #include <io.h>
 #else
@@ -448,6 +452,7 @@ static int RunDisplayHost() {
   return desktop.Release() ? 0 : 2;
 }
 #endif
+#endif
 
 static int Run() {
 #if !defined(MAO_TEST_WINDOW)
@@ -580,8 +585,8 @@ static int Run() {
   done = true;
   watchdog.join();
   return !window || window->Release() ? 0 : 2;
-}
 #endif
+}
 
 #ifndef _WIN32
 static bool PrivatePipe(int descriptor) {
