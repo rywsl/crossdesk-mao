@@ -133,6 +133,12 @@ WindowsDesktop::~WindowsDesktop() {
 
 void WindowsDesktop::RebuildDisplays() {
   native_displays_ = capturer_->GetDisplayInfoList();
+  // The capture backend can republish its display list after a topology
+  // change. Keep mouse coordinate geometry in the same index order as the
+  // refreshed capture list before any input is accepted for the new surface.
+  // During construction |mouse_| is still null and is initialized with this
+  // list immediately afterwards.
+  if (mouse_) mouse_->UpdateDisplayInfoList(native_displays_);
   displays_.clear();
   std::vector<std::string> revision_entries;
   revision_entries.reserve(native_displays_.size());

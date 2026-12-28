@@ -50,6 +50,16 @@ class DisplayTopologyRefreshTest(unittest.TestCase):
         self.assertIn("capture_display_mismatch", preview)
         self.assertIn("std::chrono::milliseconds(50)", preview)
 
+    def test_display_refresh_updates_mouse_geometry_before_reusing_display_index(self):
+        display = (ROOT / "apps/mao/display_desktop.cpp").read_text(encoding="utf8")
+        rebuild = display[display.index("void WindowsDesktop::RebuildDisplays") :]
+        self.assertIn("native_displays_ = capturer_->GetDisplayInfoList();", rebuild)
+        self.assertIn("mouse_->UpdateDisplayInfoList(native_displays_)", rebuild)
+        self.assertLess(
+            rebuild.index("mouse_->UpdateDisplayInfoList(native_displays_)"),
+            rebuild.index("displays_.clear()"),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
