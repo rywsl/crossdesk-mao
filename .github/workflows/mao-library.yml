@@ -128,6 +128,7 @@ jobs:
 
       - name: Sign Windows DLL with SignPath when configured
         if: matrix.platform == 'windows' && env.SIGNPATH_API_TOKEN != ''
+        id: signpath
         uses: signpath/github-action-submit-signing-request@v2
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
@@ -137,6 +138,19 @@ jobs:
           github-artifact-id: ${{ steps.upload-unsigned.outputs.artifact-id }}
           wait-for-completion: true
           output-artifact-directory: ${{ github.workspace }}\signpath\signed
+
+      - name: Replace package with SignPath-signed DLL
+        if: matrix.platform == 'windows' && env.SIGNPATH_API_TOKEN != '' && steps.signpath.outcome == 'success'
+        shell: pwsh
+        run: |
+          $signed = Get-ChildItem -Path "${{ github.workspace }}\signpath\signed" -Filter "mao-crossdesk.dll" -Recurse | Select-Object -First 1
+          if (-not $signed) { throw "SignPath did not return mao-crossdesk.dll" }
+          Copy-Item $signed.FullName "${{ steps.package.outputs.path }}\mao-crossdesk.dll" -Force
+          $hash = (Get-FileHash "${{ steps.package.outputs.path }}\mao-crossdesk.dll" -Algorithm SHA256).Hash.ToLowerInvariant()
+          $line = "$hash *mao-crossdesk.dll"
+          $shaPath = "${{ steps.package.outputs.path }}\SHA256SUMS"
+          $lines = Get-Content $shaPath | Where-Object { $_ -notmatch "\*mao-crossdesk\.dll$" }
+          @($lines) + $line | Set-Content -Encoding utf8 $shaPath
 
       - name: Upload MAO library artifact
         id: upload
