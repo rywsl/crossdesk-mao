@@ -1,0 +1,8 @@
+#pragma code_page(65001)
+
+101 RCDATA "..\\desktop\\resources\\windows\\vdd\\x64\\MttVDD.inf"
+102 RCDATA "..\\desktop\\resources\\windows\\vdd\\x64\\MttVDD.cat"
+103 RCDATA "..\\desktop\\resources\\windows\\vdd\\x64\\MttVDD.dll"
+111 RCDATA "..\\desktop\\resources\\windows\\vdd\\ARM64\\MttVDD.inf"
+112 RCDATA "..\\desktop\\resources\\windows\\vdd\\ARM64\\MttVDD.cat"
+113 RCDATA "..\\desktop\\resources\\windows\\vdd\\ARM64\\MttVDD.dll"

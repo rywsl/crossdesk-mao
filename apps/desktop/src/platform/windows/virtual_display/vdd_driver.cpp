@@ -32,7 +32,71 @@ constexpr wchar_t kKey[] = L"SOFTWARE\\CrossDesk";
 constexpr wchar_t kPublishedInf[] = L"VddPublishedInf";
 constexpr wchar_t kLegacyMarker[] = L"UsbmmiddDriverInstalled";
 
+enum : int {
+  kVddX64Inf = 101,
+  kVddX64Cat = 102,
+  kVddX64Dll = 103,
+  kVddArm64Inf = 111,
+  kVddArm64Cat = 112,
+  kVddArm64Dll = 113,
+};
+
 bool HasPackage(const fs::path& directory);
+
+std::optional<std::vector<BYTE>> EmbeddedResource(int id) {
+  // This code is called from MAO's process, so a null module handle would
+  // search the host executable instead of the combined runtime DLL. Resolve
+  // the module that contains this function before reading its RCDATA section.
+  HMODULE module = nullptr;
+  if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                              GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                          reinterpret_cast<LPCWSTR>(&EmbeddedResource), &module))
+    return std::nullopt;
+  const auto resource = FindResourceW(module, MAKEINTRESOURCEW(id), RT_RCDATA);
+  if (!resource) return std::nullopt;
+  const auto loaded = LoadResource(module, resource);
+  const auto size = SizeofResource(module, resource);
+  const auto data = loaded ? LockResource(loaded) : nullptr;
+  if (!data || !size) return std::nullopt;
+  const auto* bytes = static_cast<const BYTE*>(data);
+  return std::vector<BYTE>(bytes, bytes + size);
+}
+
+fs::path EmbeddedPackageDirectory(const wchar_t* architecture) {
+  wchar_t program_data[MAX_PATH]{};
+  const auto length = GetEnvironmentVariableW(L"ProgramData", program_data, MAX_PATH);
+  if (!length || length >= MAX_PATH) return {};
+  const bool arm64 = _wcsicmp(architecture, L"ARM64") == 0;
+  const int ids[] = {arm64 ? kVddArm64Inf : kVddX64Inf,
+                     arm64 ? kVddArm64Cat : kVddX64Cat,
+                     arm64 ? kVddArm64Dll : kVddX64Dll};
+  const wchar_t* names[] = {L"MttVDD.inf", L"MttVDD.cat", L"MttVDD.dll"};
+  const auto directory = fs::path(program_data) / L"MachineAgentsOrg" /
+                         L"MAOComputerUseRuntime" / L"vdd" / architecture;
+  std::error_code ec;
+  if (!fs::create_directories(directory, ec) && ec) return {};
+  for (size_t i = 0; i < std::size(ids); ++i) {
+    const auto path = directory / names[i];
+    if (fs::is_regular_file(path, ec)) continue;
+    const auto bytes = EmbeddedResource(ids[i]);
+    if (!bytes) return {};
+    const auto temporary = path.wstring() + L".partial";
+    HANDLE file = CreateFileW(temporary.c_str(), GENERIC_WRITE, 0, nullptr,
+                              CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return {};
+    DWORD written = 0;
+    const bool ok = WriteFile(file, bytes->data(), static_cast<DWORD>(bytes->size()),
+                              &written, nullptr) && written == bytes->size();
+    FlushFileBuffers(file);
+    CloseHandle(file);
+    if (!ok || !MoveFileExW(temporary.c_str(), path.c_str(),
+                           MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+      DeleteFileW(temporary.c_str());
+      return {};
+    }
+  }
+  return HasPackage(directory) ? directory : fs::path{};
+}
 
 DWORD Failure(std::string* error, const char* operation, DWORD code) {
   if (error) *error = std::string(operation) + ":" + std::to_string(code);
@@ -60,6 +124,8 @@ fs::path PackageDirectory() {
       reinterpret_cast<const void*>(&InstallVddDriver));
   if (module.empty()) return {};
   const auto architecture = arm64 ? L"ARM64" : L"x64";
+  const auto embedded = EmbeddedPackageDirectory(architecture);
+  if (HasPackage(embedded)) return embedded;
   const auto direct = module.parent_path() / L"vdd" / architecture;
   if (HasPackage(direct)) return direct;
   return module.parent_path() / L"runtime" / L"vdd" / architecture;

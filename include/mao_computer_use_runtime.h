@@ -2,6 +2,7 @@
 #pragma once
 
 #include <stddef.h>
+#include <stdint.h>
 
 #ifdef _WIN32
 #if defined(MAO_COMPUTER_USE_RUNTIME_BUILD)
@@ -31,6 +32,21 @@ MAO_COMPUTER_USE_RUNTIME_API const char* mao_computer_use_runtime_request(mao_co
 
 MAO_COMPUTER_USE_RUNTIME_API void mao_computer_use_runtime_free_response(const char* response);
 MAO_COMPUTER_USE_RUNTIME_API void mao_computer_use_runtime_destroy(mao_computer_use_runtime_handle handle);
+
+// MCU and model resources are linked into the same MAO runtime library. These
+// metadata functions copy into caller-owned buffers and never expose internal
+// pointers. The resource bytes are present only in a release build that was
+// configured with the pinned V1.4 INT8 resource directory.
+MAO_COMPUTER_USE_RUNTIME_API uint32_t mcu_combo_abi_version(void);
+MAO_COMPUTER_USE_RUNTIME_API uint32_t mcu_combo_v621_resource_count(void);
+MAO_COMPUTER_USE_RUNTIME_API size_t mcu_combo_v621_manifest(uint8_t* out, size_t capacity);
+MAO_COMPUTER_USE_RUNTIME_API size_t mcu_combo_v621_resource_info(uint32_t index,
+                                                                  uint8_t* out,
+                                                                  size_t capacity);
+MAO_COMPUTER_USE_RUNTIME_API size_t mcu_combo_v621_resource_bytes(uint32_t index,
+                                                                   size_t offset,
+                                                                   uint8_t* out,
+                                                                   size_t capacity);
 
 #ifdef __cplusplus
 }

@@ -4,4 +4,9 @@ EXPORTS
     mao_computer_use_runtime_request
     mao_computer_use_runtime_free_response
     mao_computer_use_runtime_destroy
+    mcu_combo_abi_version
+    mcu_combo_v621_resource_count
+    mcu_combo_v621_manifest
+    mcu_combo_v621_resource_info
+    mcu_combo_v621_resource_bytes
     MaoComputerUseRuntimeVddOwner

@@ -175,18 +175,47 @@ if build_cli then
 end
 
 if has_config("CROSSDESK_BUILD_MAO") then
+    local mcu_runtime_static_lib = os.getenv("MCU_RUNTIME_STATIC_LIB")
     target("mao-crossdesk-library")
         set_kind("shared")
         set_basename("mao-computer-use-runtime")
         add_defines("MAO_COMPUTER_USE_RUNTIME_BUILD")
+        if mcu_runtime_static_lib and #mcu_runtime_static_lib > 0 then
+            if not os.isfile(mcu_runtime_static_lib) then
+                raise("MCU_RUNTIME_STATIC_LIB does not exist: " .. mcu_runtime_static_lib)
+            end
+            add_defines("MAO_COMPUTER_USE_RUNTIME_HAS_MCU=1")
+            add_linkdirs(path.directory(mcu_runtime_static_lib))
+            local mcu_link = path.basename(mcu_runtime_static_lib):gsub("^lib", "")
+            mcu_link = mcu_link:gsub("%.lib$", ""):gsub("%.a$", "")
+            -- The Rust staticlib contains the MCU core, ORT adapter and the
+            -- embedded model resources in separate archive members. Force the
+            -- complete archive into the combined runtime so release linking
+            -- cannot dead-strip the model or inference core merely because
+            -- MAO's metadata path is the first consumer.
+            if is_plat("windows") then
+                add_links(mcu_link)
+                add_shflags("/WHOLEARCHIVE:" .. path.absolute(mcu_runtime_static_lib), {force = true})
+            elseif is_plat("macosx") then
+                add_links(mcu_link)
+                add_shflags("-Wl,-force_load," .. path.absolute(mcu_runtime_static_lib), {force = true})
+            else
+                add_shflags("-Wl,--whole-archive", path.absolute(mcu_runtime_static_lib),
+                    "-Wl,--no-whole-archive", {force = true})
+            end
+        elseif os.getenv("MAO_COMPUTER_USE_RUNTIME_REQUIRE_MCU") == "1" then
+            raise("MAO_COMPUTER_USE_RUNTIME_REQUIRE_MCU=1 requires MCU_RUNTIME_STATIC_LIB")
+        end
         add_deps("crossdesk_wire", "screen_capturer", "device_controller")
         add_packages("libyuv")
         add_files(path.join(source_dir, "apps/mao/mao_computer_use_runtime.cpp"))
         if is_plat("windows") then
+            add_cxflags("/MT", {force = true})
+            add_files(path.join(source_dir, "apps/mao/mao_computer_use_runtime_vdd.rc"))
             add_files(path.join(source_dir, "apps/mao/display_desktop.cpp"))
             add_includedirs(path.join(source_dir, "apps/desktop/src/device_controller"),
                 path.join(source_dir, "apps/desktop/src/screen_capturer"))
-            add_syslinks("user32", "gdi32", "crypt32", "shell32")
+            add_syslinks("user32", "gdi32", "crypt32", "shell32", "userenv")
         else
             add_files(path.join(source_dir, "apps/mao/posix_desktop.cpp"))
             add_includedirs(path.join(source_dir, "apps/desktop/src/device_controller"),
@@ -217,7 +246,7 @@ if has_config("CROSSDESK_BUILD_MAO") then
             add_files(path.join(source_dir, "apps/mao/display_desktop.cpp"))
             add_includedirs(path.join(source_dir, "apps/desktop/src/device_controller"),
                 path.join(source_dir, "apps/desktop/src/screen_capturer"))
-            add_syslinks("user32", "gdi32", "crypt32", "shell32")
+            add_syslinks("user32", "gdi32", "crypt32", "shell32", "userenv")
         else
             add_deps("screen_capturer", "device_controller")
             add_packages("libyuv")

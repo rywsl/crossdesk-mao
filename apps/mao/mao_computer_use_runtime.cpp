@@ -17,6 +17,17 @@
 #include <new>
 #include <stdexcept>
 #include <string>
+#include <vector>
+
+#if defined(MAO_COMPUTER_USE_RUNTIME_HAS_MCU)
+extern "C" {
+uint32_t mcu_combo_abi_version(void);
+uint32_t mcu_combo_v621_resource_count(void);
+size_t mcu_combo_v621_manifest(uint8_t*, size_t);
+size_t mcu_combo_v621_resource_info(uint32_t, uint8_t*, size_t);
+size_t mcu_combo_v621_resource_bytes(uint32_t, size_t, uint8_t*, size_t);
+}
+#endif
 
 namespace {
 using crossdesk::mao::Json;
@@ -26,6 +37,26 @@ using crossdesk::mao::Decode;
 using crossdesk::mao::Require;
 
 constexpr std::size_t kMaxJsonBytes = 2 * 1024 * 1024;
+
+Json RuntimeInfo() {
+#if defined(MAO_COMPUTER_USE_RUNTIME_HAS_MCU)
+  const auto manifestSize = mcu_combo_v621_manifest(nullptr, 0);
+  std::vector<uint8_t> manifest(manifestSize);
+  if (manifestSize) mcu_combo_v621_manifest(manifest.data(), manifest.size());
+  return Json{{"name", "mao-computer-use-runtime"},
+              {"abi", "mao-computer-use-runtime/1"},
+              {"mcuLinked", true},
+              {"mcuAbi", mcu_combo_abi_version()},
+              {"resourceCount", mcu_combo_v621_resource_count()},
+              {"resourceManifest", std::string(manifest.begin(), manifest.end())}};
+#else
+  return Json{{"name", "mao-computer-use-runtime"},
+              {"abi", "mao-computer-use-runtime/1"},
+              {"mcuLinked", false},
+              {"mcuAbi", 0},
+              {"resourceCount", 0}};
+#endif
+}
 
 std::string ErrorJson(const char* error) {
   return Json{{"ok", false}, {"error", error ? error : "invalid_request"}}.dump();
@@ -73,6 +104,7 @@ struct Core {
                    {"displayRevision", "display-rev-0"}});
 #endif
     }
+    if (op == "runtime_info") return Base(RuntimeInfo());
     if (op == "revoke") {
       session_.Revoke();
       Release();
@@ -232,6 +264,14 @@ const char* Allocate(std::string value) {
 }  // namespace
 
 extern "C" {
+
+#if !defined(MAO_COMPUTER_USE_RUNTIME_HAS_MCU)
+MAO_COMPUTER_USE_RUNTIME_API uint32_t mcu_combo_abi_version(void) { return 0; }
+MAO_COMPUTER_USE_RUNTIME_API uint32_t mcu_combo_v621_resource_count(void) { return 0; }
+MAO_COMPUTER_USE_RUNTIME_API size_t mcu_combo_v621_manifest(uint8_t*, size_t) { return 0; }
+MAO_COMPUTER_USE_RUNTIME_API size_t mcu_combo_v621_resource_info(uint32_t, uint8_t*, size_t) { return 0; }
+MAO_COMPUTER_USE_RUNTIME_API size_t mcu_combo_v621_resource_bytes(uint32_t, size_t, uint8_t*, size_t) { return 0; }
+#endif
 
 MAO_COMPUTER_USE_RUNTIME_API mao_computer_use_runtime_handle mao_computer_use_runtime_create(const char* bind_json) {
   if (!bind_json || std::strlen(bind_json) > kMaxJsonBytes) return nullptr;
