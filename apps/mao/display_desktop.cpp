@@ -255,6 +255,9 @@ void WindowsDesktop::RefreshDisplays() {
       }
     }
   }
+  if (next_index != previous_index && mouse_ &&
+      mouse_->ReleasePressedButtons() != kAllMouseButtons)
+    LOG_WARN("MAO: failed to release pointer buttons during display topology refresh");
   if (next_index >= 0 && next_index != previous_index) {
     if (capturer_->SwitchTo(next_index) != 0) next_index = -1;
   }
