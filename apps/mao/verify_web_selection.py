@@ -48,11 +48,22 @@ def main():
             preview_key = listed["displays"][0]["key"]
             send(host, {"op": "preview_display", "session": session, "target": target,
                         "epoch": listed["epoch"], "displayKey": preview_key,
+                        "displayRevision": "stale-display-revision"})
+            stale_preview = receive(host)
+            assert not stale_preview["ok"] and stale_preview["error"] == "display_revision_stale"
+            send(host, {"op": "preview_display", "session": session, "target": target,
+                        "epoch": listed["epoch"], "displayKey": preview_key,
                         "displayRevision": listed["displayRevision"]})
             preview = receive(host)
             assert preview["ok"] and preview["mode"] == "display_preview"
             assert preview["targetScope"] == "display" and preview["readonly"] is True
             assert preview["displayKey"] == preview_key
+            # A preview must not make the display writable. The attach command
+            # is the only transition that admits capture/grant/input traffic.
+            send(host, {"op": "capture", "session": session, "target": target,
+                        "epoch": preview["epoch"]})
+            denied_capture = receive(host)
+            assert not denied_capture["ok"] and denied_capture["error"] == "display_selection_required"
 
         send(host, {"op": "revoke", "session": session, "target": target, "epoch": bound["epoch"]})
         revoked = receive(host)
