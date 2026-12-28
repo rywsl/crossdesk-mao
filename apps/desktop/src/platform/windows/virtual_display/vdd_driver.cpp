@@ -21,6 +21,7 @@
 #include <string>
 #include <vector>
 
+#include "../executable_path.h"
 #include "rd_log.h"
 
 namespace crossdesk {
@@ -53,10 +54,10 @@ fs::path PackageDirectory() {
   if (query && query(GetCurrentProcess(), &process, &native))
     arm64 = native == IMAGE_FILE_MACHINE_ARM64;
   if (!arm64 && system.wProcessorArchitecture != PROCESSOR_ARCHITECTURE_AMD64) return {};
-  wchar_t module[MAX_PATH];
-  const DWORD size = GetModuleFileNameW(nullptr, module, MAX_PATH);
-  if (!size || size >= MAX_PATH) return {};
-  return fs::path(module).parent_path() / L"vdd" /
+  const auto module = platform::ModulePathFromAddress(
+      reinterpret_cast<const void*>(&InstallVddDriver));
+  if (module.empty()) return {};
+  return module.parent_path() / L"vdd" /
          (arm64 ? L"ARM64" : L"x64");
 }
 

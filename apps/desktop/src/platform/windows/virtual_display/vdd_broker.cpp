@@ -45,7 +45,8 @@ std::wstring PipeName(bool privacy, DWORD pid) {
 }
 
 bool RunsSiblingExecutable(HANDLE process, const wchar_t* executable) {
-  const auto expected = platform::SiblingExecutablePath(executable);
+  const auto expected = platform::SiblingExecutablePathFromAddress(
+      reinterpret_cast<const void*>(&RunVddBroker), executable);
   wchar_t path[MAX_PATH]{};
   DWORD size = MAX_PATH;
   return process && !expected.empty() && QueryFullProcessImageNameW(process, 0, path, &size) &&
@@ -151,7 +152,9 @@ bool LaunchOwner(bool privacy, Handle& child, std::string* error) {
     *error = "vdd_elevation_declined";
     return false;
   }
-  const auto helper = platform::SiblingExecutablePath(L"crossdesk_session_helper.exe");
+  const auto helper = platform::SiblingExecutablePathFromAddress(
+      reinterpret_cast<const void*>(&RunVddBroker),
+      L"crossdesk_session_helper.exe");
   const auto args = L"--vdd-owner " + std::to_wstring(GetCurrentProcessId()) +
                     (privacy ? L" privacy" : L" headless");
   SHELLEXECUTEINFOW info{sizeof(info)};
