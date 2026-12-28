@@ -211,7 +211,12 @@ void RunVddBroker(HANDLE stop, bool privacy, DWORD owner) {
 bool VddDisplay::AcquireRemote(const VirtualDisplaySettings& settings, bool privacy, std::string* error,
                                const std::atomic<bool>& cancelled) {
   Handle child, event(CreateEventW(nullptr, TRUE, FALSE, nullptr));
-  if (!event.value) return false;
+  if (!event.value) {
+    const auto code = GetLastError();
+    *error = "vdd_event_create_failed:" + std::to_string(code);
+    LOG_WARN("VDD: cannot create broker event, error={}", code);
+    return false;
+  }
   Handle pipe;
   if (IsVddDriverStaged()) {
     pipe.value = Connect(privacy, 0);
@@ -229,7 +234,14 @@ bool VddDisplay::AcquireRemote(const VirtualDisplaySettings& settings, bool priv
       CloseHandle(std::exchange(pipe.value, INVALID_HANDLE_VALUE));
   }
   if (pipe.value == INVALID_HANDLE_VALUE) {
-    if (cancelled.load() || !LaunchOwner(privacy, child, error)) return false;
+    if (cancelled.load()) {
+      *error = "cancelled";
+      return false;
+    }
+    if (!LaunchOwner(privacy, child, error)) {
+      if (error->empty()) *error = "vdd_owner_launch_failed";
+      return false;
+    }
     const ULONGLONG deadline = GetTickCount64() + 10000;
     while (!cancelled.load() && GetTickCount64() < deadline) {
       pipe.value = Connect(privacy, GetCurrentProcessId());

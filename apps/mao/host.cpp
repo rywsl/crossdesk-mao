@@ -362,7 +362,8 @@ static int RunDisplayHost() {
               const int width = msg.value("width", 1920);
               const int height = msg.value("height", 1080);
               std::string error;
-              Require(desktop.CreateVirtualDisplay(width, height, &error), error.empty() ? "virtual_display_failed" : error.c_str());
+              const bool created = desktop.CreateVirtualDisplay(width, height, &error);
+              if (!created) throw std::runtime_error(error.empty() ? "virtual_display_acquire_failed" : error);
               selected = false;
               reply = {{"mode", "display_inventory"}, {"targetScope", "display"},
                        {"windowTargets", false}, {"displayRevision", desktop.revision()},

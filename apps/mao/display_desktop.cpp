@@ -12,6 +12,7 @@
 #include <utility>
 
 #include <libyuv.h>
+#include "../desktop/src/log/rd_log.h"
 
 namespace crossdesk::mao {
 namespace {
@@ -266,6 +267,7 @@ Json WindowsDesktop::Preview(const std::string& key) {
 }
 
 bool WindowsDesktop::CreateVirtualDisplay(int width, int height, std::string* error) {
+  if (error) error->clear();
   if (width < 640 || width > 7680 || height < 480 || height > 4320) {
     if (error) *error = "virtual_display_size_invalid";
     return false;
@@ -273,13 +275,19 @@ bool WindowsDesktop::CreateVirtualDisplay(int width, int height, std::string* er
   auto settings = ::crossdesk::ResolveVirtualDisplaySettings(false);
   settings.mode = ::crossdesk::VirtualDisplayMode{width, height};
   virtual_display_.PrepareAcquire();
-  if (!virtual_display_.Acquire(settings, error, false)) return false;
+  if (!virtual_display_.Acquire(settings, error, false)) {
+    if (error && error->empty()) *error = "vdd_acquire_failed";
+    LOG_WARN("MAO VDD: create failed for {}x{}, error={}", width, height,
+             error && !error->empty() ? *error : "vdd_acquire_failed");
+    return false;
+  }
   RefreshDisplays();
   const auto exists = std::any_of(displays_.begin(), displays_.end(), [](const auto& item) {
     return item.kind == "virtual";
   });
   if (!exists) {
     if (error) *error = "virtual_display_not_visible";
+    LOG_WARN("MAO VDD: provisioner completed but no virtual display is visible");
     return false;
   }
   return true;

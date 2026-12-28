@@ -851,7 +851,15 @@ bool VddDisplay::Acquire(const VirtualDisplaySettings& settings, bool for_privac
   if (!CreateWellKnownSid(WinBuiltinAdministratorsSid, nullptr, sid, &size) ||
       !CheckTokenMembership(nullptr, sid, &admin) || !admin)
     return AcquireRemote(settings, for_privacy, error, cancelled);
-  if (InstallVddDriver(error) != ERROR_SUCCESS || cancelled.load()) return false;
+  const auto installed = InstallVddDriver(error);
+  if (installed != ERROR_SUCCESS) {
+    if (error && error->empty()) *error = "vdd_driver_install_failed:" + std::to_string(installed);
+    return false;
+  }
+  if (cancelled.load()) {
+    SetError(error, "cancelled");
+    return false;
+  }
   return Create(settings, for_privacy, error, [&](const std::wstring&) {
     return WaitForTarget(for_privacy, cancelled);
   });

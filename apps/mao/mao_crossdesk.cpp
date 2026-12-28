@@ -99,8 +99,8 @@ struct Core {
       const int width = request.value("width", 1920);
       const int height = request.value("height", 1080);
       std::string error;
-      Require(desktop_->CreateVirtualDisplay(width, height, &error),
-              error.empty() ? "virtual_display_failed" : error.c_str());
+      const bool created = desktop_->CreateVirtualDisplay(width, height, &error);
+      if (!created) throw std::runtime_error(error.empty() ? "virtual_display_acquire_failed" : error);
       return Base({{"mode", "display_inventory"}, {"targetScope", "display"},
                    {"windowTargets", false}, {"displayRevision", desktop_->revision()},
                    {"displays", Inventory(*desktop_)}});
