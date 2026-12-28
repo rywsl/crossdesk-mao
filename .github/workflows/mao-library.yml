@@ -104,7 +104,8 @@ jobs:
           ORT_BUNDLE_ROOT="$RUNNER_TEMP/ort-static"
           ORT_INCLUDE=$(find "$ORT_BUNDLE_ROOT" -type f -name onnxruntime_c_api.h -print -quit | xargs -r dirname)
           mapfile -t ORT_LIBS < <(find "$ORT_BUNDLE_ROOT" -type f \( -name '*.lib' -o -name '*.a' \) \
-            ! -name 'mcu_ort.lib' ! -iname 'onnxruntime_providers_shared.lib' | sort)
+            ! -name 'mcu_ort.lib' ! -iname 'onnxruntime_providers_shared.lib' \
+            ! -iname 'libprotobuf-lite*.lib' ! -iname 'libprotoc*.lib' | sort)
           test -n "$ORT_INCLUDE" && test "${#ORT_LIBS[@]}" -gt 0
           ORT_SHA256=$(python -c "import json; print(json.load(open('$ORT_BUNDLE_ROOT/ort-static.json'))['sha256'])")
           MODEL_SHA256=$(python -c "import hashlib,sys; h=hashlib.sha256(); h.update(open(sys.argv[1],'rb').read()); print(h.hexdigest())" "$MCU_MODEL_DIR/vision_v6.onnx")
@@ -137,6 +138,11 @@ jobs:
           cargo build --manifest-path .ci/mcu/Cargo.toml --release --features ort,desktop
           MCU_LIB=$(find .ci/mcu/target/release -type f \( -name mcu_core.lib -o -name libmcu_core.a \) -print -quit)
           test -n "$MCU_LIB"
+          if [[ "${{ matrix.platform }}" == windows && "$MCU_LIB" == *.lib ]]; then
+            MCU_LINK_LIB="$RUNNER_TEMP/mcu_core_noversion.lib"
+            python apps/mao/strip_static_archive.py --input "$MCU_LIB" --output "$MCU_LINK_LIB"
+            MCU_LIB="$MCU_LINK_LIB"
+          fi
           echo "MCU_RUNTIME_STATIC_LIB=$MCU_LIB" >> "$GITHUB_ENV"
 
       - name: Resolve version

@@ -194,7 +194,6 @@ if has_config("CROSSDESK_BUILD_MAO") then
             -- cannot dead-strip the model or inference core merely because
             -- MAO's metadata path is the first consumer.
             if is_plat("windows") then
-                add_links(mcu_link)
                 add_shflags("/WHOLEARCHIVE:" .. path.absolute(mcu_runtime_static_lib), {force = true})
             elseif is_plat("macosx") then
                 add_links(mcu_link)
