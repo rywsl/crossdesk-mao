@@ -103,7 +103,8 @@ jobs:
             --output "$RUNNER_TEMP/ort-static" --version "$MCU_ORT_VERSION" --arch "${{ matrix.arch }}"
           ORT_BUNDLE_ROOT="$RUNNER_TEMP/ort-static"
           ORT_INCLUDE=$(find "$ORT_BUNDLE_ROOT" -type f -name onnxruntime_c_api.h -print -quit | xargs -r dirname)
-          mapfile -t ORT_LIBS < <(find "$ORT_BUNDLE_ROOT" -type f \( -name '*.lib' -o -name '*.a' \) ! -name 'mcu_ort.lib' | sort)
+          mapfile -t ORT_LIBS < <(find "$ORT_BUNDLE_ROOT" -type f \( -name '*.lib' -o -name '*.a' \) \
+            ! -name 'mcu_ort.lib' ! -iname 'onnxruntime_providers_shared.lib' | sort)
           test -n "$ORT_INCLUDE" && test "${#ORT_LIBS[@]}" -gt 0
           ORT_SHA256=$(python -c "import json; print(json.load(open('$ORT_BUNDLE_ROOT/ort-static.json'))['sha256'])")
           MODEL_SHA256=$(python -c "import hashlib,sys; h=hashlib.sha256(); h.update(open(sys.argv[1],'rb').read()); print(h.hexdigest())" "$MCU_MODEL_DIR/vision_v6.onnx")

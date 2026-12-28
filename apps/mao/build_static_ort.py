@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import platform
 import shutil
 import subprocess
@@ -27,20 +28,69 @@ def digest(path: Path) -> str:
     return value.hexdigest()
 
 
+def stage_dependency_archives(build: Path, install: Path, ignored_names: set[str]) -> None:
+    """Copy static third-party archives needed by ORT's installed targets.
+
+    ONNX Runtime installs its own archives but leaves ONNX, protobuf, RE2 and
+    Abseil archives in the CMake build tree. MCU links the archives directly,
+    so the release bundle must carry those transitive static inputs as well.
+    The provider-shared import library is deliberately excluded.
+    """
+    install_lib = install / "lib"
+    install_lib.mkdir(parents=True, exist_ok=True)
+    # The output directory may be reused for an incremental build. Remove the
+    # previous dependency staging tree first so stale archives from an earlier
+    # CRT or compiler configuration cannot enter the next receipt.
+    dependency_root = install_lib / "deps"
+    if dependency_root.exists():
+        shutil.rmtree(dependency_root)
+    installed_names = {path.name.lower() for path in install_lib.rglob("*.lib")}
+    staged_digests: set[str] = set()
+    for path in sorted(build.rglob("*.lib")):
+        if path.name.lower() in ignored_names or path.name.lower() in installed_names:
+            continue
+        checksum = digest(path)
+        if checksum in staged_digests:
+            continue
+        staged_digests.add(checksum)
+        target = install_lib / "deps" / f"{path.stem}-{checksum[:12]}{path.suffix.lower()}"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(path, target)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--version", default=ORT_VERSION)
     parser.add_argument("--arch", default=platform.machine().lower())
+    parser.add_argument(
+        "--parallel",
+        type=int,
+        default=max(1, min(8, os.cpu_count() or 1)),
+        help="maximum parallel compile jobs (default: up to 8 jobs)",
+    )
+    parser.add_argument("--eigen-source", type=Path,
+                        help="optional pre-fetched Eigen source directory for restricted networks")
     args = parser.parse_args()
     if args.version != ORT_VERSION:
         raise SystemExit(f"unsupported ONNX Runtime version {args.version}, expected {ORT_VERSION}")
+    if args.parallel < 1:
+        raise SystemExit("--parallel must be at least 1")
     source = args.source.resolve()
     output = args.output.resolve()
-    if not (source / "CMakeLists.txt").is_file():
-        raise SystemExit(f"ONNX Runtime source checkout is missing CMakeLists.txt: {source}")
+    cmake_source = source / "cmake"
+    if not (cmake_source / "CMakeLists.txt").is_file():
+        raise SystemExit(f"ONNX Runtime source checkout is missing cmake/CMakeLists.txt: {source}")
     cmake = shutil.which("cmake")
+    if not cmake and platform.system() == "Windows":
+        for candidate in (
+            Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "CMake" / "bin" / "cmake.exe",
+            Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "CMake" / "bin" / "cmake.exe",
+        ):
+            if candidate.is_file():
+                cmake = str(candidate)
+                break
     if not cmake:
         raise SystemExit("cmake is required to build static ONNX Runtime")
     build = output / "cmake-build"
@@ -60,30 +110,81 @@ def main() -> int:
         "-Donnxruntime_USE_DNNL=OFF",
         "-Donnxruntime_USE_NNAPI_BUILTIN=OFF",
         "-Donnxruntime_USE_XNNPACK=OFF",
+        # CMake 4 removed compatibility with the very old minimum versions
+        # declared by ONNX Runtime's vendored nlohmann_json package. This is a
+        # no-op on the CMake 3 versions used by the hosted CI runners.
+        "-DCMAKE_POLICY_VERSION_MINIMUM=3.5",
+        # Do not accept a globally installed FlatBuffers package. ONNX Runtime
+        # 1.20.1 generates schemas with FlatBuffers 23.5.26, and a host SDK
+        # package with another ABI must not silently win the FetchContent
+        # dependency resolution.
+        "-DCMAKE_DISABLE_FIND_PACKAGE_flatbuffers=ON",
+        "-DCMAKE_DISABLE_FIND_PACKAGE_Flatbuffers=ON",
         f"-DCMAKE_INSTALL_PREFIX={install}",
     ]
     if platform.system() == "Windows":
-        flags += ["-Donnxruntime_USE_DML=OFF", "-Donnxruntime_USE_WINML=OFF", "-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded"]
+        flags += [
+            "-Donnxruntime_USE_DML=OFF",
+            "-Donnxruntime_USE_WINML=OFF",
+            "-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded",
+            "-DABSL_MSVC_STATIC_RUNTIME=ON",
+            "-DONNX_USE_MSVC_STATIC_RUNTIME=ON",
+            # ORT marks its CPU targets as warning-as-error. The pinned ORT
+            # Eigen dependency emits C4702 under current MSVC, so suppress
+            # that known third-party warning while retaining all other errors.
+            # ORT's Windows mutex header also uses std::chrono without
+            # including it directly. Force-include the standard header so the
+            # external source checkout remains untouched.
+            # Visual Studio's project-level /m parallelism does not parallelize
+            # the many source files inside the provider target. /MP enables
+            # source-level compilation while --parallel controls project-level
+            # scheduling.
+            # Limit per-project source-level fan-out. With several ORT targets
+            # scheduled by --parallel, unbounded /MP can start dozens of cl.exe
+            # processes and exhaust a 16 GB build host.
+            "-DCMAKE_CXX_FLAGS=/MP8 /wd4702 /FIchrono",
+        ]
     elif platform.system() == "Darwin":
         flags += ["-DCMAKE_OSX_DEPLOYMENT_TARGET=13.0", "-DCMAKE_OSX_ARCHITECTURES=" + ("arm64" if "arm" in args.arch else "x86_64")]
     else:
         flags += ["-DCMAKE_POSITION_INDEPENDENT_CODE=ON"]
-    subprocess.run([cmake, "-S", str(source), "-B", str(build), *flags], check=True)
-    subprocess.run([cmake, "--build", str(build), "--config", "Release", "--target", "onnxruntime", "-j"], check=True)
+    if args.eigen_source:
+        eigen = args.eigen_source.resolve()
+        if not (eigen / "Eigen").is_dir():
+            raise SystemExit(f"Eigen source directory is missing Eigen/: {eigen}")
+        flags += ["-Donnxruntime_USE_PREINSTALLED_EIGEN=ON", f"-Deigen_SOURCE_PATH={eigen}"]
+    subprocess.run([cmake, "-S", str(cmake_source), "-B", str(build), *flags], check=True)
+    # Static ONNX Runtime has no aggregate ``onnxruntime`` target. Its CPU
+    # provider and internal libraries are separate installable targets, so
+    # build the complete configured graph and collect every archive from the
+    # install tree below.
+    subprocess.run(
+        [cmake, "--build", str(build), "--config", "Release", "--parallel", str(args.parallel)],
+        check=True,
+    )
     subprocess.run([cmake, "--install", str(build), "--config", "Release"], check=True)
     # Only the install tree is a release input. CMake's build tree contains
     # intermediate archives and import libraries that can duplicate symbols or
     # accidentally reintroduce a shared-runtime dependency when consumers
     # link the receipt verbatim.
+    ignored_provider_shared = {
+        "onnxruntime_providers_shared.dll",
+        "onnxruntime_providers_shared.lib",
+    }
+    stage_dependency_archives(build, install, ignored_provider_shared)
     libraries = [path.relative_to(output).as_posix() for path in install.rglob("*")
-                 if path.is_file() and path.suffix.lower() in {".a", ".lib"}]
+                 if path.is_file() and path.suffix.lower() in {".a", ".lib"}
+                 and path.name.lower() not in ignored_provider_shared]
     libraries.sort()
     if not libraries:
         raise SystemExit("static ONNX Runtime build produced no .a or .lib archive")
     shared = [path.relative_to(output).as_posix() for path in install.rglob("*")
-              if path.is_file() and path.suffix.lower() in {".dll", ".dylib", ".so"}]
+              if path.is_file() and path.suffix.lower() in {".dll", ".dylib", ".so"}
+              and path.name.lower() not in ignored_provider_shared]
     if shared:
         raise SystemExit("static ONNX Runtime install contains shared libraries: " + ", ".join(shared))
+    excluded = [path.relative_to(output).as_posix() for path in install.rglob("*")
+                if path.is_file() and path.name.lower() in ignored_provider_shared]
     library_digests = [digest(output / library) for library in libraries]
     canonical = hashlib.sha256("\n".join(f"{name}:{value}" for name, value in zip(libraries, library_digests)).encode()).hexdigest()
     receipt = {
@@ -93,6 +194,7 @@ def main() -> int:
         "libraries": libraries,
         "providers": ["CPUExecutionProvider"],
         "flags": flags,
+        "excludedArtifacts": excluded,
     }
     (output / "ort-static.json").write_text(json.dumps(receipt, sort_keys=True, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(receipt, sort_keys=True))
