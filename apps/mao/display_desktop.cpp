@@ -159,6 +159,21 @@ bool WindowsDesktop::Select(const std::string& key) {
   return true;
 }
 
+void WindowsDesktop::RestoreDisplay(int index) {
+  if (index >= 0) {
+    if (capturer_->SwitchTo(index) != 0)
+      throw std::runtime_error("DISPLAY_UNAVAILABLE");
+  }
+  display_index_ = index;
+  {
+    std::lock_guard lock(mutex_);
+    frame_.clear();
+    frame_width_ = 0;
+    frame_height_ = 0;
+  }
+  frame_ready_.notify_all();
+}
+
 void WindowsDesktop::OnFrame(unsigned char* data, int size, int width, int height,
                              const char*, const MiniRtcNativeVideoFrame* native_frame) {
   if (display_index_ < 0 || width <= 0 || height <= 0 ||
@@ -198,6 +213,24 @@ Json WindowsDesktop::Capture() {
   const auto height = frame_height_;
   return {{"width", width}, {"height", height}, {"format", "bgrx32"},
           {"pixels", Base64(frame_.data(), frame_.size())}};
+}
+
+Json WindowsDesktop::Preview(const std::string& key) {
+  const int previous = display_index_;
+  try {
+    Select(key);
+    auto result = Capture();
+    RestoreDisplay(previous);
+    return result;
+  } catch (...) {
+    try {
+      RestoreDisplay(previous);
+    } catch (...) {
+      // Preserve the capture failure. The parent will observe the next
+      // operation as unavailable if the previous target cannot be restored.
+    }
+    throw;
+  }
 }
 
 bool WindowsDesktop::Input(const RemoteAction& action) {

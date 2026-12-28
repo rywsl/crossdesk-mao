@@ -46,6 +46,8 @@ class WindowsDesktop {
   const std::vector<DisplayDescriptor>& displays() const { return displays_; }
   std::string revision() const { return revision_; }
   bool Select(const std::string& key);
+  // Capture one display without changing the currently attached display.
+  Json Preview(const std::string& key);
   Json Capture();
   bool Input(const RemoteAction& action);
   bool Release();
@@ -57,6 +59,7 @@ class WindowsDesktop {
                const char* stream_id,
                const MiniRtcNativeVideoFrame* native_frame);
   void RebuildDisplays();
+  void RestoreDisplay(int index);
   static std::string DisplayKey(const DisplayInfo& display, std::size_t index,
                                 const std::string& session_key);
   static std::string Hex(std::uint64_t value);

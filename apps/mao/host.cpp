@@ -385,8 +385,7 @@ static int RunDisplayHost() {
                           msg.at("displayRevision") == desktop.revision(),
                       "display_revision_stale");
               Require(!session.active(), "preview_control_busy");
-              desktop.Select(msg.at("displayKey").get<std::string>());
-              reply = desktop.Capture();
+              reply = desktop.Preview(msg.at("displayKey").get<std::string>());
               reply["mode"] = "display_preview";
               reply["targetScope"] = "display";
               reply["windowTargets"] = false;
