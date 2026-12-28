@@ -9,6 +9,15 @@
 namespace crossdesk {
 namespace {
 
+bool SameModulePath(const std::filesystem::path& loaded,
+                    const std::filesystem::path& expected) {
+  const auto loaded_text = loaded.lexically_normal().wstring();
+  const auto expected_text = expected.lexically_normal().wstring();
+  if (!_wcsicmp(loaded_text.c_str(), expected_text.c_str())) return true;
+  std::error_code error;
+  return std::filesystem::equivalent(loaded, expected, error);
+}
+
 bool DecimalPid(const std::string& text, DWORD* owner) {
   if (!owner || text.empty()) return false;
   unsigned long long value = 0;
@@ -57,7 +66,6 @@ std::wstring BuildVddOwnerRundll32Parameters(
 
 bool ProcessLoadsModule(DWORD process_id, const std::filesystem::path& module) {
   if (!process_id || module.empty()) return false;
-  const auto expected = module.lexically_normal().wstring();
   HANDLE snapshot = INVALID_HANDLE_VALUE;
   for (int attempt = 0; attempt != 3; ++attempt) {
     snapshot = CreateToolhelp32Snapshot(
@@ -71,10 +79,7 @@ bool ProcessLoadsModule(DWORD process_id, const std::filesystem::path& module) {
   bool found = false;
   if (Module32FirstW(snapshot, &entry)) {
     do {
-      const auto loaded = std::filesystem::path(entry.szExePath)
-                              .lexically_normal()
-                              .wstring();
-      if (!_wcsicmp(loaded.c_str(), expected.c_str())) {
+      if (SameModulePath(std::filesystem::path(entry.szExePath), module)) {
         found = true;
         break;
       }
