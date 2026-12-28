@@ -88,8 +88,13 @@ def dependency_receipt(binary, platform_name):
         if not objdump:
             return []
         imports = re.findall(r"DLL Name: ([^\r\n]+)", run(objdump, "-p", binary))
+        # MAO reuses the existing native capture/input backends. Keep the
+        # receipt strict while allowing only Windows system libraries that are
+        # expected from DXGI, UI Automation, input, and the static runtime.
         require(imports and all(re.fullmatch(
-            r"(?:api-ms-win-crt-[a-z0-9-]+|CRYPT32|GDI32|KERNEL32|SHELL32|USER32)\.dll",
+            r"(?:api-ms-win-[a-z0-9-]+|ADVAPI32|BCRYPT|CFGMGR32|CRYPT32|D3D11|D3DCOMPILER_47|"
+            r"DXGI|GDI32|KERNEL32|OLE32|OLEACC|OLEAUT32|POWRPROF|SETUPAPI|SHELL32|USER32|"
+            r"WTSAPI32|WS2_32)\.dll",
             name, re.I) for name in imports), "Unexpected runtime dependency")
         return imports
     tool = shutil.which("otool" if platform_name == "darwin" else "ldd")
