@@ -374,11 +374,15 @@ static int RunDisplayHost() {
           } else {
             session.Check(msg);
             if (op == "list_displays" || op == "displays") {
+              desktop.RefreshDisplays();
+              if (!desktop.HasSelection()) selected = false;
               reply = {{"mode", selected.load() ? "watch" : "display_inventory"},
                        {"targetScope", "display"}, {"windowTargets", false},
                        {"displayRevision", desktop.revision()},
                        {"displays", DisplayInventory(desktop)}};
             } else if (op == "preview_display") {
+              desktop.RefreshDisplays();
+              if (!desktop.HasSelection()) selected = false;
               Require(msg.contains("displayKey") && msg.at("displayKey").is_string(),
                       "display_key_required");
               Require(!msg.contains("displayRevision") ||
@@ -393,6 +397,7 @@ static int RunDisplayHost() {
               reply["displayRevision"] = desktop.revision();
               reply["readonly"] = true;
             } else if (op == "select_display" || op == "attach_display" || op == "select") {
+              desktop.RefreshDisplays();
               Require(msg.contains("displayKey") && msg.at("displayKey").is_string(),
                       "display_key_required");
               Require(!msg.contains("displayRevision") ||
@@ -404,6 +409,8 @@ static int RunDisplayHost() {
                        {"windowTargets", false}, {"displayKey", msg.at("displayKey")},
                        {"displayRevision", desktop.revision()}};
             } else {
+              desktop.RefreshDisplays();
+              if (!desktop.HasSelection()) selected = false;
               Require(selected.load(), "display_selection_required");
               if (op == "capture") {
                 guard.unlock();

@@ -117,7 +117,8 @@ WindowsDesktop::~WindowsDesktop() {
 void WindowsDesktop::RebuildDisplays() {
   native_displays_ = capturer_->GetDisplayInfoList();
   displays_.clear();
-  std::string revision_input;
+  std::vector<std::string> revision_entries;
+  revision_entries.reserve(native_displays_.size());
   for (std::size_t index = 0; index < native_displays_.size(); ++index) {
     const auto& display = native_displays_[index];
     DisplayDescriptor descriptor;
@@ -134,12 +135,43 @@ void WindowsDesktop::RebuildDisplays() {
     descriptor.width = display.width;
     descriptor.height = display.height;
     displays_.push_back(descriptor);
-    revision_input += descriptor.key + '|' + descriptor.label + '|' + descriptor.kind +
-                      '|' + std::to_string(descriptor.left) + ',' +
-                      std::to_string(descriptor.top) + ',' + std::to_string(descriptor.width) +
-                      ',' + std::to_string(descriptor.height) + ';';
+    revision_entries.push_back(descriptor.key + '|' + descriptor.label + '|' + descriptor.kind +
+                               '|' + std::to_string(descriptor.left) + ',' +
+                               std::to_string(descriptor.top) + ',' + std::to_string(descriptor.width) +
+                               ',' + std::to_string(descriptor.height) + ';');
   }
+  std::sort(revision_entries.begin(), revision_entries.end());
+  std::string revision_input;
+  for (const auto& entry : revision_entries) revision_input += entry;
   revision_ = "display-rev-" + Hex(Fnv1a(revision_input));
+}
+
+void WindowsDesktop::RefreshDisplays() {
+  std::string current_key;
+  const int previous_index = display_index_;
+  if (previous_index >= 0 && static_cast<std::size_t>(previous_index) < displays_.size())
+    current_key = displays_[previous_index].key;
+  RebuildDisplays();
+  int next_index = -1;
+  if (!current_key.empty()) {
+    for (std::size_t index = 0; index < displays_.size(); ++index) {
+      if (displays_[index].key == current_key) {
+        next_index = static_cast<int>(index);
+        break;
+      }
+    }
+  }
+  if (next_index >= 0 && next_index != previous_index) {
+    if (capturer_->SwitchTo(next_index) != 0) next_index = -1;
+  }
+  display_index_ = next_index;
+  {
+    std::lock_guard lock(mutex_);
+    frame_.clear();
+    frame_width_ = 0;
+    frame_height_ = 0;
+  }
+  frame_ready_.notify_all();
 }
 
 bool WindowsDesktop::Select(const std::string& key) {

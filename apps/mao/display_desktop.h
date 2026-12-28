@@ -45,6 +45,10 @@ class WindowsDesktop {
 
   const std::vector<DisplayDescriptor>& displays() const { return displays_; }
   std::string revision() const { return revision_; }
+  bool HasSelection() const { return display_index_ >= 0; }
+  // Re-enumerate the topology while preserving the current display by its
+  // stable key when it is still present.
+  void RefreshDisplays();
   bool Select(const std::string& key);
   // Capture one display without changing the currently attached display.
   Json Preview(const std::string& key);
