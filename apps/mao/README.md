@@ -1,4 +1,4 @@
-# MAO local window host
+# MAO local display host
 
 Build the MAO component separately from the desktop GUI. The target links the fork's existing CrossDesk wire implementation. It does not require Slint, a public directory, a listener or a saved profile. Windows, macOS and Linux use the existing CrossDesk screen-capture and input backends through a GUI-free host adapter. The MAO host exposes display-scoped capabilities. It never selects or authorizes an application window.
 
@@ -16,9 +16,10 @@ python apps/mao/verify.py path/to/mao-host-test.exe path/to/mao-window-fixture.e
 ```
 
 The display inventory handshake can be checked separately with the release host.
-It verifies the display-scoped bind response, opaque display key inventory and
-revoke path. A display target is optional because the check does not attach a
-display or send input.
+It verifies the display-scoped bind response, opaque display key inventory,
+read-only `preview_display` response and revoke path. Preview captures return
+pixels without granting input or attaching an MCU writer. A display target is
+optional because the check skips preview when the host reports no displays.
 
 ```sh
 python apps/mao/verify_web_selection.py path/to/mao-crossdesk-host.exe
