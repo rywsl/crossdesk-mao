@@ -14,7 +14,6 @@ from windows_process import WINDOWLESS_SUBPROCESS_KWARGS
 PROTOCOL = "mao.crossdesk.local/1"
 
 WINDOWS_RUNTIME_FILES = (
-    "runtime/crossdesk_session_helper.exe",
     "runtime/vdd/x64/MttVDD.inf", "runtime/vdd/x64/MttVDD.cat", "runtime/vdd/x64/MttVDD.dll",
     "runtime/vdd/ARM64/MttVDD.inf", "runtime/vdd/ARM64/MttVDD.cat", "runtime/vdd/ARM64/MttVDD.dll",
     "runtime/vdd/LICENSE.txt",
@@ -98,7 +97,7 @@ def verify(root: Path) -> dict:
         fail("manifest does not match the staged artifact")
     if manifest["component"] == "library" and manifest["platform"] == "win32":
         runtime = manifest.get("runtime")
-        if runtime != {"helper": "runtime/crossdesk_session_helper.exe", "vdd": "runtime/vdd"}:
+        if runtime != {"vdd": "runtime/vdd"}:
             fail("Windows library runtime manifest is invalid")
         for relative in WINDOWS_RUNTIME_FILES:
             path = root / relative

@@ -4,7 +4,7 @@ This tool stages only. It never signs or uploads. A matching dynamic library can
 locally on Windows, macOS or Linux, or a prebuilt host can be supplied with
 ``--binary`` from an xmake/CI build. Every platform emits the same manifest,
 source-and-notices archive and digest. Windows library candidates additionally
-carry the session helper and both signed VDD architecture payloads.
+carry both signed VDD architecture payloads.
 """
 import argparse
 import hashlib
@@ -130,29 +130,18 @@ def build_native_host(platform_name, arch, kind="library"):
         "--CROSSDESK_BUILD_DESKTOP=n", "--CROSSDESK_BUILD_CLI=n", "--CROSSDESK_BUILD_MAO=y")
     target = "mao-crossdesk-library" if kind == "library" else "mao-crossdesk-host"
     run(xmake, "build", target)
-    helper = None
-    if platform_name == "win32" and kind == "library":
-        run(xmake, "build", "crossdesk_session_helper")
-        helper_candidates = sorted((item for item in (ROOT / "build").rglob("crossdesk_session_helper.exe")
-                                    if item.stat().st_mtime >= started),
-                                   key=lambda item: item.stat().st_mtime, reverse=True)
-        require(helper_candidates, "xmake did not produce crossdesk_session_helper.exe")
-        helper = helper_candidates[0]
     expected = artifact_name(platform_name, kind)
     candidates = sorted((item for item in (ROOT / "build").rglob(expected)
                          if item.stat().st_mtime >= started),
                         key=lambda item: item.stat().st_mtime, reverse=True)
     require(candidates, f"xmake did not produce {expected}")
-    return candidates[0], xmake, helper
+    return candidates[0], xmake
 
 
-def stage_windows_runtime(stage, helper=None, vdd_root=None):
-    """Copy the Windows-only helper and both signed VDD architectures."""
-    require(helper is not None and helper.is_file(),
-            "Windows MAO library releases require crossdesk_session_helper.exe")
+def stage_windows_runtime(stage, vdd_root=None):
+    """Copy the signed VDD files needed by the Windows MAO library."""
     runtime = stage / "runtime"
     runtime.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(helper, runtime / "crossdesk_session_helper.exe")
     source = (vdd_root or (ROOT / "apps/desktop/resources/windows/vdd")).resolve()
     for relative in WINDOWS_VDD_FILES:
         source_file = source / Path(relative)
@@ -229,13 +218,12 @@ def main():
     require(supplied is None or supplied.is_file(), "Binary does not exist")
     compiler = None
     builder = None
-    helper = None
     flags = []
     build_mode = "prebuilt"
     if supplied is None:
         require(platform_name == current_platform(), "Cross-platform staging requires --binary from the target host")
         if shutil.which("xmake"):
-            supplied, builder, helper = build_native_host(platform_name, arch, artifact_kind)
+            supplied, builder = build_native_host(platform_name, arch, artifact_kind)
             build_mode = "xmake-native"
         else:
             require(artifact_kind == "host" and platform_name == "win32",
@@ -262,7 +250,7 @@ def main():
             run(compiler, *flags, "-o", target, cwd=source)
         runtime = None
         if artifact_kind == "library" and platform_name == "win32":
-            runtime = stage_windows_runtime(stage, helper)
+            runtime = stage_windows_runtime(stage)
         if artifact_kind == "host":
             preflight = json.loads(run(target, "--self-test"))
             require(preflight == {"component": "host", "protocol": PROTOCOL, "probe": 1, "input": False},
@@ -288,10 +276,7 @@ def main():
         if artifact_kind == "library":
             manifest["abi"] = "mao-crossdesk/1"
             if runtime is not None:
-                manifest["runtime"] = {
-                    "helper": "runtime/crossdesk_session_helper.exe",
-                    "vdd": "runtime/vdd",
-                }
+                manifest["runtime"] = {"vdd": "runtime/vdd"}
         (stage / "manifest.unsigned.json").write_bytes(
             json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode())
         with zipfile.ZipFile(stage / "source-and-notices.zip", "x", zipfile.ZIP_DEFLATED) as archive:

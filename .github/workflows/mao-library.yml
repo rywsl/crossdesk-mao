@@ -125,10 +125,7 @@ jobs:
           if [[ "${{ matrix.platform }}" == windows ]]; then
             IMP=$(find build -type f -name 'mao-crossdesk.lib' -print -quit || true)
             if [[ -n "$IMP" ]]; then cp "$IMP" "$OUT/mao-crossdesk.lib"; fi
-            HELPER=$(find build -type f -name 'crossdesk_session_helper.exe' -print -quit)
-            test -n "$HELPER"
             mkdir -p "$OUT/runtime/vdd/x64" "$OUT/runtime/vdd/ARM64"
-            cp "$HELPER" "$OUT/runtime/crossdesk_session_helper.exe"
             for arch in x64 ARM64; do
               for file in MttVDD.inf MttVDD.cat MttVDD.dll; do
                 test -f "apps/desktop/resources/windows/vdd/$arch/$file"
@@ -142,7 +139,7 @@ jobs:
           # checksum and provenance protected because no public code-signing CA
           # is bundled with GitHub-hosted runners.
           if [[ "${{ matrix.platform }}" == windows ]]; then
-            RUNTIME=',"runtime":{"helper":"runtime/crossdesk_session_helper.exe","vdd":"runtime/vdd"}'
+            RUNTIME=',"runtime":{"vdd":"runtime/vdd"}'
           else
             RUNTIME=''
           fi
