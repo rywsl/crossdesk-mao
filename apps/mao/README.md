@@ -38,8 +38,11 @@ python apps/mao/verify.py path/to/mao-host-test.exe path/to/mao-window-fixture.e
 The display inventory handshake can be checked separately with the release host.
 It verifies the display-scoped bind response, opaque display key inventory,
 read-only `preview_display` response and revoke path. Preview captures return
-pixels without granting input or attaching an MCU writer. A display target is
-optional because the check skips preview when the host reports no displays.
+pixels without granting input or attaching an MCU writer. Windows hosts also
+accept `create_virtual_display` with bounded width and height values. The
+created CrossDesk VDD is owned by the current Host session and appears after
+the next topology refresh. A display target is optional because the check
+skips preview when the host reports no displays.
 
 ```sh
 python apps/mao/verify_web_selection.py path/to/mao-crossdesk-host.exe
@@ -127,7 +130,7 @@ path only and does not represent a public S3/COS upload.
 
 Only use this build as a child of a trusted, user-authorized parent. It trusts the inherited pipes. It cannot authenticate an arbitrary parent, obtain OS privileges, switch the authorized target or manage enrollment. The MAO Web page owns the sharing indicator and revoke action. No credentials are required by the child.
 
-Exchange one JSON object per line. Bind once with protocol `mao.crossdesk.local/1`, an opaque session identifier, a target reference, and allowed writer roles. The Windows release host rejects caller-supplied window identity and returns `mode: "display_inventory"`, `targetScope: "display"`, `windowTargets: false`, an opaque `displayRevision`, and a bounded display list. Each entry contains only its opaque `key`, label, physical or virtual kind, primary marker, and geometry. `list_displays` returns the same inventory and revision. `preview_display` accepts a display key and matching revision, returns read-only BGRX32 pixels with `mode: "display_preview"` and `readonly: true`, and never grants an input writer. `select_display` or `attach_display` accepts the same key and revision, then returns `mode: "watch"` for the selected display. The parent never supplies or receives an HWND, PID, process title, or window inventory. Stopping and resuming desktop control are handled by the MAO Web page. The legacy window fixture source is test-only and is never packaged for distribution. Each subsequent request carries session, target and epoch. Capture returns display pixels in top-down BGRX32 and a frame number. A preview is not an authorization to send input.
+Exchange one JSON object per line. Bind once with protocol `mao.crossdesk.local/1`, an opaque session identifier, a target reference, and allowed writer roles. The Windows release host rejects caller-supplied window identity and returns `mode: "display_inventory"`, `targetScope: "display"`, `windowTargets: false`, an opaque `displayRevision`, and a bounded display list. Each entry contains only its opaque `key`, label, physical or virtual kind, primary marker, and geometry. `list_displays` returns the same inventory and revision. `create_virtual_display` accepts bounded `width` and `height` values on Windows, creates a session-owned CrossDesk virtual display, and returns the refreshed inventory. `preview_display` accepts a display key and matching revision, returns read-only BGRX32 pixels with `mode: "display_preview"` and `readonly: true`, and never grants an input writer. MAO Web polls this preview about every 500 ms for a dynamic read-only view. `select_display` or `attach_display` accepts the same key and revision, then returns `mode: "watch"` for the selected display. The parent never supplies or receives an HWND, PID, process title, or window inventory. Stopping and resuming desktop control are handled by the MAO Web page. The legacy window fixture source is test-only and is never packaged for distribution. Each subsequent request carries session, target and epoch. Capture returns display pixels in top-down BGRX32 and a frame number. A preview is not an authorization to send input.
 
 The bind object may include an optional `applications` object for the host-side
 application MCP broker. Each key is a registered application identifier and

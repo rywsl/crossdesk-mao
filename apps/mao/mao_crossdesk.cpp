@@ -94,6 +94,17 @@ struct Core {
 #endif
     }
 #if defined(_WIN32)
+    if (op == "create_virtual_display") {
+      EnsureDesktop();
+      const int width = request.value("width", 1920);
+      const int height = request.value("height", 1080);
+      std::string error;
+      Require(desktop_->CreateVirtualDisplay(width, height, &error),
+              error.empty() ? "virtual_display_failed" : error.c_str());
+      return Base({{"mode", "display_inventory"}, {"targetScope", "display"},
+                   {"windowTargets", false}, {"displayRevision", desktop_->revision()},
+                   {"displays", Inventory(*desktop_)}});
+    }
     if (op == "preview_display") {
       EnsureDesktop();
       Require(request.contains("displayKey") && request.at("displayKey").is_string(),

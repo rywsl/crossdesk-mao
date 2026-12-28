@@ -358,6 +358,15 @@ static int RunDisplayHost() {
                        {"targetScope", "display"}, {"windowTargets", false},
                        {"displayRevision", desktop.revision()},
                        {"displays", DisplayInventory(desktop)}};
+            } else if (op == "create_virtual_display") {
+              const int width = msg.value("width", 1920);
+              const int height = msg.value("height", 1080);
+              std::string error;
+              Require(desktop.CreateVirtualDisplay(width, height, &error), error.empty() ? "virtual_display_failed" : error.c_str());
+              selected = false;
+              reply = {{"mode", "display_inventory"}, {"targetScope", "display"},
+                       {"windowTargets", false}, {"displayRevision", desktop.revision()},
+                       {"displays", DisplayInventory(desktop)}};
             } else if (op == "preview_display") {
               desktop.RefreshDisplays();
               if (!desktop.HasSelection()) selected = false;

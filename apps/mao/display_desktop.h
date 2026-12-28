@@ -6,6 +6,7 @@
 #include "session.h"
 #include "device_controller_factory.h"
 #include "screen_capturer_factory.h"
+#include "../desktop/src/platform/windows/virtual_display/virtual_display_provisioner.h"
 
 #include <condition_variable>
 #include <cstdint>
@@ -52,6 +53,9 @@ class WindowsDesktop {
   bool Select(const std::string& key);
   // Capture one display without changing the currently attached display.
   Json Preview(const std::string& key);
+  // Create one session-owned CrossDesk virtual display and refresh topology.
+  // The provisioner releases it when this Host exits.
+  bool CreateVirtualDisplay(int width, int height, std::string* error);
   Json Capture();
   bool Input(const RemoteAction& action);
   bool Release();
@@ -85,6 +89,7 @@ class WindowsDesktop {
   bool initialized_ = false;
   bool running_ = false;
   std::set<std::tuple<std::size_t, std::uint32_t, bool>> pressed_keys_;
+  ::crossdesk::VirtualDisplayProvisioner virtual_display_;
 };
 
 }  // namespace crossdesk::mao

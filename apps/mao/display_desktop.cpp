@@ -265,6 +265,26 @@ Json WindowsDesktop::Preview(const std::string& key) {
   }
 }
 
+bool WindowsDesktop::CreateVirtualDisplay(int width, int height, std::string* error) {
+  if (width < 640 || width > 7680 || height < 480 || height > 4320) {
+    if (error) *error = "virtual_display_size_invalid";
+    return false;
+  }
+  auto settings = ::crossdesk::ResolveVirtualDisplaySettings(false);
+  settings.mode = ::crossdesk::VirtualDisplayMode{width, height};
+  virtual_display_.PrepareAcquire();
+  if (!virtual_display_.Acquire(settings, error, false)) return false;
+  RefreshDisplays();
+  const auto exists = std::any_of(displays_.begin(), displays_.end(), [](const auto& item) {
+    return item.kind == "virtual";
+  });
+  if (!exists) {
+    if (error) *error = "virtual_display_not_visible";
+    return false;
+  }
+  return true;
+}
+
 bool WindowsDesktop::Input(const RemoteAction& action) {
   if (display_index_ < 0) return false;
   if (!running_) {

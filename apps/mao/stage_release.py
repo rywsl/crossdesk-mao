@@ -33,6 +33,11 @@ SOURCES = [
     "apps/mao/publish_release.py", "apps/mao/windows_process.py",
     "apps/mao/check_test_processes.py",
     "include/mao_crossdesk.h", "apps/mao/mao_crossdesk.cpp",
+    "apps/desktop/src/platform/windows/virtual_display/virtual_display_provisioner.h",
+    "apps/desktop/src/platform/windows/virtual_display/virtual_display_provisioner.cpp",
+    "apps/desktop/src/platform/windows/virtual_display/vdd_display.h",
+    "apps/desktop/src/platform/windows/virtual_display/vdd_display.cpp",
+    "apps/desktop/src/platform/windows/virtual_display/virtual_display_policy.h",
     "libs/wire/src/remote_action.cpp",
     *["libs/wire/include/" + name + ".h" for name in [
         "display_resolution", "display_resolution_preferences", "remote_action",
