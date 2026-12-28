@@ -41,35 +41,8 @@ inline Json SelectForegroundWindow() {
 // Select on the interactive desktop itself. The IPC peer never receives a
 // window inventory and cannot choose a native target by handle.
 inline Json ChooseWindow(bool agent) {
-  Require(RegisterHotKey(nullptr, 1, MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, VK_F10), "shortcut_unavailable");
-  if (MessageBoxW(nullptr,
-        L"要共享单个窗口，请按确定，再切换到目标窗口并按 Ctrl+Shift+F10。\n"
-        L"请勿选择 MAO 工作台。60 秒内未选择将取消。",
-        L"MAO · 选择共享窗口", MB_OKCANCEL | MB_DEFBUTTON2 | MB_TOPMOST) != IDOK) {
-    UnregisterHotKey(nullptr, 1);
-    throw std::runtime_error("cancelled");
-  }
-  HWND selected = nullptr;
-  auto deadline = Clock::now() + std::chrono::seconds(60);
-  while (Clock::now() < deadline) {
-    MSG message;
-    if (PeekMessageW(&message, nullptr, WM_HOTKEY, WM_HOTKEY, PM_REMOVE) && message.wParam == 1) {
-      selected = GetForegroundWindow();
-      break;
-    }
-    Sleep(25);
-  }
-  UnregisterHotKey(nullptr, 1);
-  auto binding = ValidateWindow(selected);
-  const auto title = Title(selected);
-  auto question = L"共享此窗口？\n\n" + title +
-    (agent ? L"\n\n获授权的 Agent 和管理员可以查看和操作这个窗口。" :
-             L"\n\n管理员可以查看这个窗口，接管后可操作。") +
-    L"\n按 Ctrl+Shift+F12 随时停止共享。";
-  Require(MessageBoxW(nullptr, question.c_str(), L"MAO · 确认共享",
-        MB_YESNO | MB_DEFBUTTON2 | MB_TOPMOST | MB_ICONQUESTION) == IDYES, "cancelled");
-  Require(IsWindow(selected) && title == Title(selected), "window_changed");
-  return binding;
+  (void)agent;
+  throw std::runtime_error("window_selection_removed");
 }
 
 class SharingIndicator {
@@ -82,7 +55,7 @@ class SharingIndicator {
     data_.uID = 1;
     data_.uFlags = NIF_ICON | NIF_TIP;
     data_.hIcon = LoadIconW(nullptr, MAKEINTRESOURCEW(32516));
-    lstrcpynW(data_.szTip, L"MAO 正在共享一个窗口 · Ctrl+Shift+F12 停止", 128);
+    lstrcpynW(data_.szTip, L"MAO 桌面共享由 Web 页面控制", 128);
     Require(Shell_NotifyIconW(NIM_ADD, &data_), "indicator_unavailable");
   }
   ~SharingIndicator() {

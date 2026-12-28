@@ -7,7 +7,6 @@
 #if defined(_WIN32) && !defined(MAO_TEST_WINDOW)
 #include "display_desktop.h"
 #endif
-#include <future>
 #include <functional>
 #include <memory>
 #include <iostream>
@@ -317,38 +316,13 @@ static int RunDisplayHost() {
   std::mutex lock;
   std::atomic<bool> done{false};
   std::atomic<bool> selected{false};
-  std::promise<bool> ready;
-  auto started = ready.get_future();
   std::thread watchdog([&] {
-    bool emergency_registered = false;
-    try {
-      Require(RegisterHotKey(nullptr, 2, MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, VK_F12),
-              "shortcut_unavailable");
-      emergency_registered = true;
-    } catch (...) {
-      ready.set_value(false);
-      return;
-    }
-    ready.set_value(true);
     while (!done.load()) {
       std::this_thread::sleep_for(std::chrono::milliseconds(50));
       std::lock_guard guard(lock);
-      MSG message;
-      while (PeekMessageW(&message, nullptr, WM_HOTKEY, WM_HOTKEY, PM_REMOVE)) {
-        if (message.wParam == 2) {
-          session.Revoke();
-          desktop.Release();
-          ExitProcess(0);
-        }
-      }
       if (session.Expire(Clock::now())) desktop.Release();
     }
-    if (emergency_registered) UnregisterHotKey(nullptr, 2);
   });
-  if (!started.get()) {
-    watchdog.join();
-    throw std::runtime_error("emergency_stop_unavailable");
-  }
   const auto revision = desktop.revision();
   std::cout << Json{{"ok", true}, {"protocol", "mao.crossdesk.local/1"},
                     {"epoch", 1}, {"mode", "display_inventory"},
@@ -512,65 +486,16 @@ static int Run() {
   if (window) window->Size();
   std::mutex lock;
   std::atomic<bool> done{false};
-  std::promise<bool> ready;
-  auto started = ready.get_future();
   std::thread watchdog([&] {
-#ifndef MAO_TEST_WINDOW
-    bool selection_hotkey_registered = false;
-    try {
-      Require(RegisterHotKey(nullptr, 2, MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, VK_F12), "shortcut_unavailable");
-      if (web_selection) {
-        Require(RegisterHotKey(nullptr, 1, MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, VK_F10),
-                "selection_hotkey_unavailable");
-        selection_hotkey_registered = true;
-      }
-    } catch (...) { ready.set_value(false); return; }
-#endif
-    ready.set_value(true);
     while (!done.load()) {
       std::this_thread::sleep_for(std::chrono::milliseconds(50));
       std::lock_guard<std::mutex> guard(lock);
-#ifndef MAO_TEST_WINDOW
-      MSG message;
-      if (PeekMessageW(&message, nullptr, WM_HOTKEY, WM_HOTKEY, PM_REMOVE)) {
-        if (message.wParam == 2) {
-          session.Revoke();
-          if (window) window->Release();
-          ExitProcess(0);
-        }
-        if (message.wParam == 1 && selection_armed && !window) {
-          try {
-            auto candidate = std::make_unique<Window>(SelectForegroundWindow());
-            candidate->Size();
-            selected_window = std::move(candidate);
-            window = selected_window.get();
-            selection_armed = false;
-            selection_error.clear();
-            UnregisterHotKey(nullptr, 1);
-            selection_hotkey_registered = false;
-          } catch (const std::runtime_error& error) {
-            selection_error = SafeSelectionError(error);
-          }
-        }
-      }
-#endif
       if (window && session.Expire(Clock::now()) && !window->Release()) session.Revoke();
       if (window && !window->Current()) session.Revoke();
     }
-#ifndef MAO_TEST_WINDOW
-    if (selection_hotkey_registered) UnregisterHotKey(nullptr, 1);
-    UnregisterHotKey(nullptr, 2);
-#endif
   });
-  if (!started.get()) {
-    watchdog.join();
-    throw std::runtime_error("emergency_stop_unavailable");
-  }
-  if (window) {
-    std::cout << R"({"ok":true,"protocol":"mao.crossdesk.local/1","epoch":1,"mode":"watch","targetScope":"window","windowTargets":true})" << std::endl;
-  } else {
-    std::cout << R"({"ok":true,"protocol":"mao.crossdesk.local/1","epoch":1,"mode":"selection_pending","targetScope":"window","windowTargets":true,"selection":"required","selectionPending":true})" << std::endl;
-  }
+  Require(window != nullptr, "window_control_removed");
+  std::cout << R"({"ok":true,"protocol":"mao.crossdesk.local/1","epoch":1,"mode":"watch","targetScope":"window","windowTargets":true})" << std::endl;
   try {
     Json msg;
     while (Read(msg)) {
@@ -585,26 +510,6 @@ static int Run() {
             session.Revoke();
             quit = true;
             if (window) Require(window->Release(), "release_unconfirmed");
-          } else if (op == "select") {
-#ifndef MAO_TEST_WINDOW
-            session.Check(msg);
-            Require(web_selection, "unsupported_operation");
-            if (window) {
-              reply["mode"] = "watch";
-              reply["targetScope"] = "window";
-              reply["windowTargets"] = true;
-              reply["selectionPending"] = false;
-            } else {
-              selection_armed = true;
-              reply["mode"] = "selection_pending";
-              reply["selection"] = "required";
-              reply["selectionPending"] = true;
-              reply["selectionArmed"] = true;
-              if (!selection_error.empty()) reply["selectionError"] = selection_error;
-            }
-#else
-            throw std::runtime_error("unsupported_operation");
-#endif
           } else {
             session.Check(msg);
             Require(window != nullptr, "selection_required");
