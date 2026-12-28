@@ -76,7 +76,6 @@ class LinuxPrivacyBackend final : public PrivacyBackend {
   bool Enable(bool block_input, const PrivacyScreenText& text,
               std::string& error) override {
     failure_.clear();
-    emergency_ = false;
     UpdateText(text);
     if (!failure_.empty()) { error = failure_; return false; }
     auto command = block_input ? LinuxPrivacyCommand::enable_blocking
@@ -99,11 +98,7 @@ class LinuxPrivacyBackend final : public PrivacyBackend {
     return true;
   }
 
-  void UpdateText(const PrivacyScreenText& text) override {
-    if (socket_ >= 0 && !Send(text.allow_local_unlock ? LinuxPrivacyCommand::allow_local_unlock
-                                                    : LinuxPrivacyCommand::forbid_local_unlock))
-      failure_ = "Cannot update the local privacy unlock setting";
-  }
+  void UpdateText(const PrivacyScreenText&) override {}
   void Recover() override {
     if (display_.state == LinuxPrivacyDisplay::State::requested)
       display_.state = LinuxPrivacyDisplay::State::releasing;
@@ -139,12 +134,10 @@ class LinuxPrivacyBackend final : public PrivacyBackend {
       Send(LinuxPrivacyCommand::heartbeat);
       last_heartbeat_ = Clock::now();
     }
-    const bool emergency = emergency_;
-    emergency_ = false;
     bool ready = reply_.active;
-    if (engaged_ && display_off_ && ready && failure_.empty() && !emergency) {
+    if (engaged_ && display_off_ && ready && failure_.empty()) {
       // Do not switch the desktop until the guard owns local input and the
-      // recovery shortcut. Neither input protection nor EVDI alone is enough.
+      // display isolation is verified. Neither input protection nor EVDI alone is enough.
       if (display_.state == LinuxPrivacyDisplay::State::idle)
         display_.state = LinuxPrivacyDisplay::State::requested;
       ready = reply_.isolated_output && reply_.isolated_output == display_.captured_output;
@@ -152,7 +145,7 @@ class LinuxPrivacyBackend final : public PrivacyBackend {
       else if (isolated_) failure_ = "X11 physical display isolation was lost";
       else if (Clock::now() >= deadline_) failure_ = "Could not verify the isolated EVDI desktop";
     }
-    return {failure_, emergency, ready};
+    return {failure_, ready};
   }
 
   void WaitForEvents(unsigned timeout_ms) override {
@@ -258,7 +251,6 @@ class LinuxPrivacyBackend final : public PrivacyBackend {
       if (next.generation != generation_) continue;
       reply_ = next;
       last_reply_ = Clock::now();
-      emergency_ = emergency_ || next.emergency;
       if (next.failure[0]) failure_ = next.failure;
       recovered_ = next.recovered;
       if (next.recovered) {
@@ -281,7 +273,6 @@ class LinuxPrivacyBackend final : public PrivacyBackend {
   bool discovered_ = false;
   bool recovering_ = false;
   bool recovered_ = true;
-  bool emergency_ = false;
   std::string failure_;
   Clock::time_point last_heartbeat_{};
   Clock::time_point last_reply_{};

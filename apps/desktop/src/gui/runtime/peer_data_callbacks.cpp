@@ -468,16 +468,10 @@ void PeerEventHandler::OnReceiveDataBuffer(
       std::lock_guard lock(props->privacy_status_mutex_);
       if (!props->privacy_status_received_ ||
           static_cast<int32_t>(remote_action.ps.revision - props->privacy_status_.revision) >= 0) {
-        if (props->privacy_status_received_ &&
-            static_cast<int32_t>(remote_action.ps.local_unlock_revision -
-                                 props->privacy_status_.local_unlock_revision) > 0)
-          props->privacy_unlock_notice_ = true;
-        if (remote_action.ps.state == PrivacyState::on)
-          props->privacy_unlock_notice_ = false;
         props->privacy_status_ = remote_action.ps;
         props->privacy_status_received_ = true;
         props->privacy_status_tick_ = SDL_GetTicks();
-        if (props->privacy_unlock_notice_ || remote_action.ps.state == PrivacyState::on ||
+        if (remote_action.ps.state == PrivacyState::on ||
             remote_action.ps.state == PrivacyState::starting)
           props->privacy_restore_pending_ = false;
         confirmed = props->privacy_request_.Confirm(remote_action.ps, props->privacy_status_tick_);
@@ -844,7 +838,7 @@ InputOutcome GuiRuntime::ApplyRemoteInput(const std::string& remote_id,
   if (remote_action.type == ControlType::service_command) {
     if (privacy_.Engaged()) {
       privacy_.Fail(
-          "Security shortcut requested; privacy screen will turn off");
+          "Secure desktop requested; privacy screen will turn off");
     }
 #if _WIN32
     if (remote_action.c.flag == ServiceCommandFlag::send_sas) {

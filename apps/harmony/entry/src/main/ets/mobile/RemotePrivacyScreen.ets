@@ -2,7 +2,7 @@ import { tr } from './Localization';
 export interface PrivacyStatus {
   state: number; supported: boolean; input_block_supported: boolean;
   overlay_active: boolean; input_blocked: boolean; remote_paused: boolean;
-  revision: number; reason: string; local_unlock_revision?: number;
+  revision: number; reason: string;
   lock_screen_supported?: boolean;
 }
 
@@ -13,7 +13,6 @@ export class RemotePrivacyScreen {
   }
   snapshot?: PrivacyStatus;
   pending: boolean = false;
-  unlockNotice: boolean = false;
   requestId: number = 0;
   private requestRevision: number = 0;
   private receivedAt: number = 0;
@@ -34,17 +33,12 @@ export class RemotePrivacyScreen {
       typeof s.remote_paused !== 'boolean' || typeof s.reason !== 'string' || s.reason.includes('\0')) return;
     if (s.state === 3 && (!s.supported || !s.overlay_active || s.remote_paused)) return;
     if (this.snapshot && ((s.revision - this.snapshot.revision) | 0) < 0) return;
-    const unlock = s.local_unlock_revision ?? 0;
-    if (!Number.isInteger(unlock) || unlock < 0 || unlock > 0xffffffff) return;
-    const locallyUnlocked = this.snapshot !== undefined && ((unlock - (this.snapshot.local_unlock_revision ?? 0)) | 0) > 0;
-    if (locallyUnlocked) this.unlockNotice = true;
-    if (s.state === 3) this.unlockNotice = false;
     // A temporary unsupported status can share the revision of a later failure.
     if (this.snapshot?.revision !== s.revision) this.sawFailureAtRevision = false;
     if (s.state === 5) {
       if (!this.sawFailureAtRevision) this.lastHostFailure = s.reason;
       this.sawFailureAtRevision = true;
-    } else if (locallyUnlocked || s.state === 2 || s.state === 3) {
+    } else if (s.state === 2 || s.state === 3) {
       this.lastHostFailure = undefined;
     }
     this.snapshot = s; this.receivedAt = now; this.failure = '';

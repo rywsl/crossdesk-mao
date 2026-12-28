@@ -250,7 +250,6 @@
     <string name="text_2e567e3045bf92aa" formatted="false">"Inverter rolagem"</string>
     <string name="text_7d1a4301da31092e" formatted="false">"Trocar Ctrl e Cmd"</string>
     <string name="text_537f1d58c460e682" formatted="false">"Mover o mouse virtual"</string>
-    <string name="text_62c199f37bf95869" formatted="false">"A tela de privacidade remota foi desbloqueada usando o atalho local. Bloqueie-o novamente para restaurar a privacidade e desativar o desbloqueio de atalhos locais."</string>
     <string name="text_a569ce729c1d6e19" formatted="false">"A versão controlada é muito baixa, atualize para a versão mais recente."</string>
     <string name="text_d814476826827b78" formatted="false">"Codificador remoto"</string>
     <string name="text_488402883e27f6f0" formatted="false">"Texto a ser enviado para o terminal remoto"</string>
@@ -318,7 +317,6 @@
     <string name="text_11a35e83a67480ee" formatted="false">"A tela está desprotegida. Quem estiver em frente ao computador remoto poderá ver suas ações."</string>
     <string name="text_934c8d0236b295ed" formatted="false">"Não foi possível confirmar a proteção da tela. Quem estiver em frente ao computador remoto poderá ver suas ações."</string>
     <string name="text_bbef0eac0c04f214" formatted="false">"Privacidade ativada"</string>
-    <string name="text_0c7535f7c5e43b6f" formatted="false">"Tela de privacidade desbloqueada"</string>
     <string name="text_b62ac3dfb606c00b" formatted="false">"Anormalidade na tela de privacidade"</string>
     <string name="text_598a2747dbd21dd5" formatted="false">"A tela de privacidade está temporariamente indisponível"</string>
     <string name="text_4d59be3c75189032" formatted="false">"O status da tela de privacidade expirou, aguardando confirmação do computador"</string>

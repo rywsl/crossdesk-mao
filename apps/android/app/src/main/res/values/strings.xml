@@ -250,7 +250,6 @@
     <string name="text_2e567e3045bf92aa" formatted="false">"Reverse scroll direction"</string>
     <string name="text_7d1a4301da31092e" formatted="false">"Swap Ctrl and Cmd"</string>
     <string name="text_537f1d58c460e682" formatted="false">"Drag virtual mouse"</string>
-    <string name="text_62c199f37bf95869" formatted="false">"The remote privacy screen was unlocked using the local shortcut. Lock it again to restore privacy and disable local shortcut unlocking."</string>
     <string name="text_a569ce729c1d6e19" formatted="false">"The controlled version is too low, please upgrade to the latest version."</string>
     <string name="text_d814476826827b78" formatted="false">"Remote encoder"</string>
     <string name="text_488402883e27f6f0" formatted="false">"Text to be sent to the remote end"</string>
@@ -318,7 +317,6 @@
     <string name="text_11a35e83a67480ee" formatted="false">"The screen is unprotected. People at the remote computer may see what you do."</string>
     <string name="text_934c8d0236b295ed" formatted="false">"Privacy protection is unconfirmed. People at the remote computer may see what you do."</string>
     <string name="text_bbef0eac0c04f214" formatted="false">"Privacy screen on"</string>
-    <string name="text_0c7535f7c5e43b6f" formatted="false">"Privacy screen unlocked"</string>
     <string name="text_b62ac3dfb606c00b" formatted="false">"Privacy screen abnormality"</string>
     <string name="text_598a2747dbd21dd5" formatted="false">"Privacy screen is temporarily unavailable"</string>
     <string name="text_4d59be3c75189032" formatted="false">"Privacy screen status has expired, waiting for computer confirmation"</string>

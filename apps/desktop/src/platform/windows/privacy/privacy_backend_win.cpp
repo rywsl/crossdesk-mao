@@ -28,8 +28,6 @@ namespace crossdesk {
 namespace {
 
 constexpr wchar_t kClassName[] = L"CrossDesk.PrivacyWindow";
-constexpr UINT kEmergency = WM_APP + 71;
-constexpr int kHotkeyId = 0x4353;
 
 std::string Error(const char* operation, DWORD code = GetLastError()) {
   const std::string result = std::string(operation) +
@@ -126,22 +124,13 @@ class WindowsPrivacyBackend final : public PrivacyBackend {
       return false;
     }
     if (!Initialize(error)) return false;
-    emergency_ = false;
-    allow_local_unlock_ = text.allow_local_unlock;
     health_error_.clear();
-    if (!RegisterHotKey(sink_, kHotkeyId,
-                        MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT,
-                        VK_F12)) {
-      error = Error("RegisterHotKey Ctrl+Alt+Shift+F12");
-      return false;
-    }
-    hotkey_ = true;
     if (!text.display_off) {
       WaitForHostCursor();
       if (!cursor_guard_.Start(error)) return false;
     }
     block_input_ = block_input;
-    if (block_input && !input_guard_.Start(sink_, kEmergency, error))
+    if (block_input && !input_guard_.Start(sink_, error))
       return false;
     if (text.display_off) return display_off_.Start(error);
     if (!band_guard_.Start(text, error)) return false;
@@ -149,7 +138,6 @@ class WindowsPrivacyBackend final : public PrivacyBackend {
   }
 
   void UpdateText(const PrivacyScreenText& text) override {
-    allow_local_unlock_ = text.allow_local_unlock;
     band_guard_.UpdateCoverStyle(text);
   }
   void Recover() override {
@@ -159,29 +147,11 @@ class WindowsPrivacyBackend final : public PrivacyBackend {
     if (band_guard_.stopped()) windows_.clear();
     input_guard_.Stop();
     block_input_ = false;
-    if (hotkey_) {
-      if (UnregisterHotKey(sink_, kHotkeyId) ||
-          GetLastError() == ERROR_HOTKEY_NOT_REGISTERED)
-        hotkey_ = false;
-      else
-        Error("UnregisterHotKey");
-    }
-    // The sink lives across sessions. Do not let an already-posted emergency
-    // command from a closed session cancel a subsequent connection.
-    if (sink_) {
-      MSG discarded{};
-      while (PeekMessageW(&discarded, sink_, WM_HOTKEY, WM_HOTKEY, PM_REMOVE)) {
-      }
-      while (
-          PeekMessageW(&discarded, sink_, kEmergency, kEmergency, PM_REMOVE)) {
-      }
-    }
     last_check_ = 0;
     last_health_ = {};
     layout_changed_ = false;
     topology_pending_ = false;
     topology_pending_since_ = 0;
-    emergency_ = false;
     health_error_.clear();
     std::string cursor_error;
     cursor_guard_.Stop(cursor_error);
@@ -191,7 +161,7 @@ class WindowsPrivacyBackend final : public PrivacyBackend {
 
   bool IsRecovered() const override {
     return !display_off_.active() && band_guard_.stopped() && windows_.empty() &&
-           input_guard_.stopped() && !hotkey_ &&
+           input_guard_.stopped() &&
            cursor_guard_.stopped();
   }
 
@@ -211,10 +181,6 @@ class WindowsPrivacyBackend final : public PrivacyBackend {
     // Keep cleanup and health checks moving even under sustained input.
     for (int i = 0; i < 64; ++i) {
       if (!PumpMessage()) break;
-    }
-    if (emergency_) {
-      emergency_ = false;
-      return {{}, true};
     }
     if (block_input_) {
       std::string error;
@@ -263,7 +229,7 @@ class WindowsPrivacyBackend final : public PrivacyBackend {
     // ownership with the persistent host on subsequent ticks.
     const auto& cursor = SharedDxgiCursorState();
     const auto deadline = GetTickCount64() + 1000;
-    while (!emergency_ && health_error_.empty() && GetTickCount64() < deadline &&
+    while (health_error_.empty() && GetTickCount64() < deadline &&
            cursor.ExternalControllerAvailable() && !cursor.ExternalCursorHidden()) {
       if (!PumpMessage()) Sleep(10);
     }
@@ -443,11 +409,6 @@ class WindowsPrivacyBackend final : public PrivacyBackend {
     }
     auto self = reinterpret_cast<WindowsPrivacyBackend*>(
         GetWindowLongPtrW(hwnd, GWLP_USERDATA));
-    if (msg == WM_HOTKEY || msg == kEmergency) {
-      if (self && hwnd == self->sink_ && self->allow_local_unlock_)
-        self->emergency_ = true;
-      return 0;
-    }
     if (msg == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
     if (msg == WM_SETCURSOR) {
       SetCursor(nullptr);
@@ -473,9 +434,6 @@ class WindowsPrivacyBackend final : public PrivacyBackend {
   PrivacyBandGuard band_guard_;
   std::unique_ptr<ScopedWindowsPhysicalCoordinates> dpi_scope_;
   bool registered_ = false;
-  bool hotkey_ = false;
-  bool allow_local_unlock_ = true;
-  bool emergency_ = false;
   bool layout_changed_ = false;
   bool topology_pending_ = false;
   uint64_t topology_pending_since_ = 0;

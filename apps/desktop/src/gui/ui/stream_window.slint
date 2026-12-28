@@ -59,10 +59,6 @@ export global StreamStrings {
     in-out property <string> open-display-window: "Open in separate window";
     in-out property <string> cannot-open-display-window: "This display cannot be opened in a separate window.";
     in-out property <string> display-window-quality-hint: "Viewing multiple screens at once may reduce image quality.";
-    in-out property <string> privacy-unlocked-title: "Privacy screen unlocked";
-    in-out property <string> privacy-unlocked-message: "The remote privacy screen was unlocked using the local shortcut. Lock it again to restore privacy and disable local shortcut unlocking.";
-    in-out property <string> privacy-unlock-confirm: "Confirm";
-    in-out property <string> privacy-unlock-lock: "Lock";
     in-out property <string> privacy-enable: "Enable privacy screen";
     in-out property <string> privacy-disable: "Turn privacy off / recover";
     in-out property <string> view-only: "View only";
@@ -1113,9 +1109,8 @@ export component StreamWindow inherits Window {
     in property <string> session-unlock-submit-label;
     callback submit-session-unlock(string, bool, bool);
     callback cancel-session-unlock();
-    in property <bool> privacy-unlock-visible: false;
     in property <bool> privacy-can-lock: false;
-    private property <bool> unlock-dialog-visible: root.session-unlock-prompt || root.session-unlock-notice != "" || root.privacy-unlock-visible;
+    private property <bool> unlock-dialog-visible: root.session-unlock-prompt || root.session-unlock-notice != "";
     in-out property <bool> mapping-open;
     in property <[string]> mapping-sources;
     in property <[string]> mapping-targets;
@@ -1128,7 +1123,6 @@ export component StreamWindow inherits Window {
     callback mapping-command(string, int);
     out property <bool> modal-visible: root.unlock-dialog-visible || root.remote-update-visible || root.mapping-open;
     changed unlock-dialog-visible => { if root.unlock-dialog-visible { root.mapping-open = false; } }
-    callback dismiss-privacy-unlock;
     callback lock-privacy;
     callback dismiss-remote-update;
     in property <[string]> displays;
@@ -2012,7 +2006,7 @@ export component StreamWindow inherits Window {
                         if event.text == Key.Escape || event.text == Key.Return {
                             if root.session-unlock-prompt || root.session-unlock-notice != "" {
                                 if event.text == Key.Escape { root.cancel-session-unlock(); }
-                            } else if root.privacy-unlock-visible { root.dismiss-privacy-unlock(); } else { root.dismiss-remote-update(); }
+                            } else { root.dismiss-remote-update(); }
                         }
                     } else if root.shortcut-menu-open && event.text == Key.Escape {
                         root.close-control-menus();
@@ -3134,43 +3128,8 @@ export component StreamWindow inherits Window {
                     }
                 }
             }
-            if root.privacy-unlock-visible: DialogSurface {
-                x: (parent.width - self.width) / 2;
-                y: max(16px, (parent.height - self.height) / 2);
-                width: min(460px, parent.width - 32px);
-                height: unlock-message.y + unlock-message.height + 84px;
-                outline-color: UiSurface.edge;
-                border-radius: UiRadius.surface;
-                z: 14;
-                TouchArea { scroll-event(event) => { accept } }
-                unlock-title := Text {
-                    x: 24px; y: 24px; width: parent.width - 48px;
-                    height: max(28px, self.preferred-height);
-                    text: StreamStrings.privacy-unlocked-title;
-                    color: UiTheme.primary-text(#1b2433); font-size: 20px; font-weight: 600; wrap: word-wrap;
-                }
-                unlock-message := Text {
-                    x: 24px; y: unlock-title.y + unlock-title.height + 8px;
-                    width: parent.width - 48px; height: max(22px, self.preferred-height);
-                    text: StreamStrings.privacy-unlocked-message;
-                    color: UiTheme.secondary-text(#667085); font-size: 15px; wrap: word-wrap;
-                }
-                SecondaryButton {
-                    x: parent.width - 244px; y: parent.height - 60px;
-                    width: 104px; height: 36px;
-                    text: StreamStrings.privacy-unlock-confirm;
-                    clicked => { root.dismiss-privacy-unlock(); }
-                }
-                PrimaryButton {
-                    x: parent.width - 128px; y: parent.height - 60px;
-                    width: 104px; height: 36px;
-                    text: StreamStrings.privacy-unlock-lock;
-                    enabled: root.privacy-can-lock;
-                    clicked => { root.lock-privacy(); }
-                }
-            }
             remote-update-banner := DialogSurface {
-                visible: root.remote-update-visible && !root.privacy-unlock-visible;
+                visible: root.remote-update-visible;
                 x: (parent.width - self.width) / 2;
                 y: min(max(64px, parent.height * 0.18), max(16px, parent.height - self.height - 16px));
                 width: min(400px, parent.width - 48px);

@@ -2153,7 +2153,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     /// Validate the full edit before deleting anything at the remote caret.
     /// Corrections and dictation revisions share the ordered keyboard stream.
     func sendSystemTextEdit(deleting count: Int, inserting text: String) -> Bool {
-        guard hasNetworkConsent, isConnected, !viewOnly, !privacyScreen.unlockNotice else { return false }
+        guard hasNetworkConsent, isConnected, !viewOnly else { return false }
         guard (0...16 * 1024).contains(count), text.utf8.count <= 16 * 1024, !text.unicodeScalars.contains(where: { $0.value == 0 }) else {
             keyboardInputStatus = NSLocalizedString("单次输入最多 16 KiB，且不能包含空字符", comment: "")
             return false
@@ -2189,7 +2189,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     }
 
     func sendKeyChord(_ keyCode: UInt, modifiers: [UInt]) {
-        guard hasNetworkConsent, isConnected, !viewOnly, !privacyScreen.unlockNotice else { return }
+        guard hasNetworkConsent, isConnected, !viewOnly else { return }
         bridge.sendKeyChord(keyCode, modifiers: RemoteShortcut.modifierKeys.filter(modifiers.contains).map { NSNumber(value: $0) })
     }
 
@@ -2200,7 +2200,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     func clearKeyboardInputStatus() { keyboardInputStatus = "" }
 
     func sendShortcut(_ item: RemoteShortcut) {
-        guard hasNetworkConsent, isConnected, !viewOnly, !privacyScreen.unlockNotice,
+        guard hasNetworkConsent, isConnected, !viewOnly,
               item.platform == remotePlatform.rawValue else { return }
         keyboardInputStatus = ""
         if item.service {

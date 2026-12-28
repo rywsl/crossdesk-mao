@@ -240,7 +240,6 @@
 "互换 Ctrl 与 Cmd" = "Inverser Ctrl et Cmd";
 "拖动虚拟鼠标" = "Déplacer la souris virtuelle";
 "被控端不支持直接输入中文，请更新 macOS 被控端；也可先复制文字，通过远控菜单的剪贴板发送后粘贴" = "Le terminal contrôlé ne prend pas en charge la saisie directe du chinois, veuillez mettre à jour le terminal contrôlé par macOS ; vous pouvez également d'abord copier le texte, l'envoyer via le presse-papiers du menu de la télécommande, puis le coller";
-"被控端已通过组合键解除隐私屏。点击“锁定”将重新开启隐私屏，并禁止本机使用组合键解锁。" = "L'écran de confidentialité à distance a été déverrouillé à l'aide du raccourci local. Verrouillez-le à nouveau pour restaurer la confidentialité et désactiver le déverrouillage des raccourcis locaux.";
 "被控端平台：%1$@" = "Plateforme terminale contrôlée :%1$@";
 "被控端版本过低，请升级到最新版本。" = "La version contrôlée est trop basse, veuillez mettre à niveau vers la dernière version.";
 "被控端编码器" = "Encodeur déporté";
@@ -291,7 +290,6 @@
 "当前屏幕未受保护，被控电脑前的人可能看到你的操作。" = "L’écran n’est pas protégé. Les personnes devant l’ordinateur distant peuvent voir vos actions.";
 "暂时无法确认隐私保护，被控电脑前的人可能看到你的操作。" = "La protection de l’écran n’est pas confirmée. Les personnes devant l’ordinateur distant pourraient voir vos actions.";
 "隐私屏已开启" = "Confidentialité active";
-"隐私屏已被解锁" = "Écran de confidentialité déverrouillé";
 "隐私屏异常" = "Anomalie de l'écran de confidentialité";
 "隐私屏暂不可用" = "L'écran de confidentialité est temporairement indisponible";
 "隐私屏状态已过期，等待电脑确认" = "L'état de l'écran de confidentialité a expiré, en attente de confirmation par l'ordinateur";

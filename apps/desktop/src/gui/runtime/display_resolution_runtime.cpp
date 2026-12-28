@@ -343,7 +343,6 @@ bool GuiRuntime::StartEvdi(const DisplayResolutionInfo& target, PendingDisplayRe
     return false;
   }
   if (!viewport.source) {
-    viewport.local_unlock_revision = privacy_.Snapshot().local_unlock_revision;
     std::lock_guard lock(native_display_resolution_mutex);
     viewport.source = target;
   }
@@ -384,12 +383,10 @@ bool GuiRuntime::PollLinuxViewport() {
   const auto privacy_state = privacy.state.load();
   const bool evdi = viewport.evdi.Active();
   const auto state = evdi ? viewport.evdi.Poll() : EvdiDisplay::State::ready;
-  const bool lost = evdi && (state == EvdiDisplay::State::failed ||
-      privacy_.Snapshot().local_unlock_revision != viewport.local_unlock_revision);
+  const bool lost = evdi && state == EvdiDisplay::State::failed;
   const bool x11 = !greeter_ && !stopping_ && std::string_view(devices_.CaptureMethod()) == "X11";
   if (privacy_state == State::releasing && (!viewport.command || viewport.command->privacy)) {
     // Finish restoring a privacy-only output before acknowledging recovery.
-    // A local emergency unlock also ends window matching.
     if (evdi && (lost || !x11 || viewport.owner.empty() ||
                  !IsAuthorizedController(viewport.owner) || !CanFollowDisplay(viewport.owner, 0)))
       StopEvdi(lost);
@@ -410,8 +407,7 @@ bool GuiRuntime::PollLinuxViewport() {
       return true;
     }
     if (requested && !privacy.captured_output && privacy_.PreparingDisplayOff()) {
-      // A local unlock suppresses automatic window matching. An explicit
-      // relock may acquire a new output after a fresh capability check.
+      // An explicit relock may acquire a new output after a fresh capability check.
       if (!evdi) {
         std::lock_guard lock(native_display_resolution_mutex);
         viewport.evdi_disabled = false;

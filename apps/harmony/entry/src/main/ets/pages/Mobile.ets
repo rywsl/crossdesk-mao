@@ -128,7 +128,6 @@ struct Mobile {
       this.state.disconnectLockFailed = false;
     }
     if (this.state.modal === 'windowsUnlock') this.controller?.cancelWindowsUnlock();
-    if (this.state.modal === 'privacyUnlock') this.controller?.dismissPrivacyUnlock();
     if (this.state.modal === 'password') { this.state.password = ''; this.showPassword = false; }
     this.previewToggle = this.state.previews; this.state.modal = '';
   }
@@ -988,21 +987,6 @@ struct Mobile {
           action: () => this.controller?.submitWindowsUnlock() })
         this.Action(tr("在 Windows 登录界面使用 PIN"), () => this.dismissModal())
       }.padding(22).width('100%')
-    } else if (this.state.modal === 'privacyUnlock') {
-      Column({ space: 12 }) {
-        Text(tr("隐私屏已被解锁")).fontSize(20).fontWeight(600).fontColor(this.theme.ink)
-        Text(tr("被控端已通过组合键解除隐私屏。点击“锁定”将重新开启隐私屏，并禁止本机使用组合键解锁。"))
-          .fontSize(14).lineHeight(21).fontColor(this.theme.secondary).width('100%')
-        if (this.state.privacyFeedback) { Text(this.state.privacyFeedback).fontSize(12).fontColor(this.theme.secondary) }
-      }.padding(24).width('100%')
-      this.Rule()
-      Row() {
-        Button(tr("确认"), { type: ButtonType.Normal }).fontSize(16).fontColor(this.theme.blue).height(50).layoutWeight(1)
-          .backgroundColor(this.theme.surface).onClick(() => this.dismissModal())
-        Divider().vertical(true).height(50).strokeWidth(0.5).color(this.theme.line)
-        Button(tr("锁定"), { type: ButtonType.Normal }).fontSize(16).fontWeight(600).fontColor(this.theme.blue).height(50).layoutWeight(1)
-          .backgroundColor(this.theme.surface).enabled(this.state.privacyCanLock).onClick(() => this.controller?.lockPrivacy())
-      }.width('100%')
     } else if (this.state.modal === 'clipboard') {
       Column({ space: 16 }) {
         this.SheetHeader(tr("剪贴板"))

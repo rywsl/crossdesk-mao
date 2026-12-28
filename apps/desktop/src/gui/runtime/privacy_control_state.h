@@ -60,8 +60,8 @@ struct PrivacyRequest {
   bool pending = false;
   uint64_t tick = 0;
   uint32_t revision = 0;
-  // Only a toolbar click can change the preference. Heartbeats, automatic
-  // activation and local unlock events report the shared host state.
+  // Only a toolbar click can change the preference. Heartbeats and automatic
+  // activation report the shared host state.
   std::optional<bool> preference;
 
   std::optional<bool> Confirm(const PrivacyStatus& status, uint64_t now) {

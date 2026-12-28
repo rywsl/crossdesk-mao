@@ -1541,10 +1541,10 @@ struct GuiApplication::StreamView {
       if (!props->PrivacyAvailable() ||
           !(relock ? controls.can_lock : controls.can_toggle)) return;
       // A host update can race the UI tick. Restoration must never toggle an
-      // already active screen off or override a local unlock.
+      // already active screen off or override a remote state transition.
       if (request == PrivacyAction::Restore &&
           (!props->privacy_restore_pending_ || !controls.can_restore ||
-           props->privacy_unlock_notice_ || props->wall_managed_)) return;
+           props->wall_managed_)) return;
       props->privacy_restore_pending_ = false;
       action.pc.flag = relock ? PrivacyCommandFlag::lock
           : controls.active ? PrivacyCommandFlag::disable : PrivacyCommandFlag::enable;
@@ -2781,7 +2781,6 @@ void GuiApplication::ResetSettingsUi(bool gallery_window) {
 #endif
   main->set_privacy_on_connect_enabled(
       config_center_->IsEnablePrivacyScreen());
-  main->set_privacy_local_unlock_allowed(config_center_->IsPrivacyLocalUnlockAllowed());
 #ifdef __APPLE__
   main->set_auto_virtual_display_available(true);
   main->set_auto_virtual_display(config_center_->IsAutoVirtualDisplay());
@@ -3973,10 +3972,6 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
   });
   stream->on_toggle_privacy([&view] { view.SendPrivacy(StreamView::PrivacyAction::Toggle); });
   stream->on_lock_privacy([&view] { view.SendPrivacy(StreamView::PrivacyAction::Relock); });
-  stream->on_dismiss_privacy_unlock([&view] {
-    std::lock_guard lock(view.session->privacy_status_mutex_);
-    view.session->privacy_unlock_notice_ = false;
-  });
   stream->on_toggle_mouse_control([this, &view] {
     const auto& props = view.session;
     if (!props->connection_established_) {
@@ -4603,11 +4598,7 @@ void GuiApplication::Tick() {
   HandlePendingPresenceProbe();
   HandlePresenceProbeTimeout();
   HandlePrivacy();
-  if (privacy_settings_changed_) {
-    for (const auto& window : {ui_->main, ui_->wall})
-      window->set_privacy_local_unlock_allowed(config_center_->IsPrivacyLocalUnlockAllowed());
-    privacy_settings_changed_ = false;
-  }
+  privacy_settings_changed_ = false;
   HandleScreenLock();
   HandleWindowsServiceIntegration();
 #if (defined(__linux__) && !defined(__OHOS__)) && !defined(__APPLE__)
@@ -7629,7 +7620,6 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
     if (props->view_only_ || props->wall_managed_) props->privacy_restore_pending_ = false;
     restore_privacy = props->privacy_restore_pending_ && connected && controls.can_restore &&
         props->control_mouse_ && props->PrivacyAvailable() && stream->get_has_frame();
-    stream->set_privacy_unlock_visible(connected && props->privacy_unlock_notice_);
     stream->set_privacy_can_lock(connected && !props->view_only_ &&
                                  props->PrivacyAvailable() && controls.can_lock);
     stream->set_privacy_active(controls.active);
@@ -9812,12 +9802,6 @@ bool GuiApplication::PersistSettingsFromUi(bool gallery_window) {
     return false;
   }
 #endif
-  if (config_center_->SetPrivacyLocalUnlock(main->get_privacy_local_unlock_allowed()) != 0) {
-    if (wall_changed) previous_wall.Save(shared_wall_path);
-    main->set_settings_save_error(UiText(
-        localization::Literal("无法保存隐私屏解锁设置，请重试。", localization_language_index_)));
-    return false;
-  }
 #ifdef __APPLE__
   if (config_center_->SetAutoVirtualDisplay(main->get_auto_virtual_display()) != 0) {
     if (wall_changed) previous_wall.Save(shared_wall_path);

@@ -161,7 +161,7 @@ class NativePrivacy {
                                       [](const auto& d) { return d.keyboard; });
     if (!keyboard) {
       SetText(reply_.capability_reason,
-              "No local keyboard available for privacy recovery");
+              "No local keyboard available for privacy input protection");
       return;
     }
     reply_.supported = true;
@@ -171,15 +171,12 @@ class NativePrivacy {
         devices.begin(), devices.end(), [](const auto& d) { return d.touch; });
     SetText(reply_.capability_reason,
             std::string(display_off ? "X11 EVDI privacy" : "X11 privacy black screen") +
-            (reply_.input_supported ? " available; local recovery: Ctrl+Alt+Shift+F12"
+            (reply_.input_supported ? " available"
                                     : " available; touchscreen input blocking is unavailable"));
   }
 
-  void SetLocalUnlockAllowed(bool allowed) { allow_local_unlock_ = allowed; }
-
   void Enable(bool block_input, bool display_off) {
     ++reply_.generation;
-    reply_.emergency = false;
     if (!reply_.recovered) {
       Fail("Linux privacy resources are still in use");
       return;
@@ -308,7 +305,6 @@ class NativePrivacy {
 
   const LinuxPrivacyReply& Reply() const { return reply_; }
   int Connection() const { return display_ ? ConnectionNumber(display_) : -1; }
-  void AcknowledgeEmergency() { reply_.emergency = false; }
 
  private:
   bool Initialize(std::string& error) {
@@ -380,7 +376,7 @@ class NativePrivacy {
     }
     XSync(display_, False);
     if (x_error) {
-      error = "Cannot monitor the local privacy recovery shortcut";
+      error = "Cannot monitor local privacy input";
       return false;
     }
     initialized_ = true;
@@ -555,8 +551,6 @@ class NativePrivacy {
         return false;
       }
       if (device.keyboard) {
-        // Preserve held local modifiers for the emergency chord independently
-        // of the releases sent to the master keyboard below.
         XDevice* keyboard = XOpenDevice(display_, device.id);
         XDeviceState* state =
             keyboard ? XQueryDeviceState(display_, keyboard) : nullptr;
@@ -656,21 +650,6 @@ class NativePrivacy {
         }))
       return;
     keys_[source][keycode] = down;
-    bool ctrl = false, alt = false, shift = false;
-    for (const auto& [id, keys] : keys_) {
-      for (int code = 0; code < 256; ++code) {
-        if (!keys[code]) continue;
-        const KeySym symbol = XkbKeycodeToKeysym(display_, code, 0, 0);
-        ctrl |= symbol == XK_Control_L || symbol == XK_Control_R;
-        alt |= symbol == XK_Alt_L || symbol == XK_Alt_R;
-        shift |= symbol == XK_Shift_L || symbol == XK_Shift_R;
-      }
-    }
-    if (allow_local_unlock_ && down && ctrl && alt && shift &&
-        XkbKeycodeToKeysym(display_, keycode, 0, 0) == XK_F12) {
-      reply_.emergency = true;
-      Recover();
-    }
   }
 
   void Check(bool display_event = false) {
@@ -755,7 +734,6 @@ class NativePrivacy {
   std::vector<Window> hidden_roots_;
   std::map<int, std::array<bool, 256>> keys_;
   LinuxPrivacyReply reply_;
-  bool allow_local_unlock_ = true;
   Clock::time_point checked_{};
 };
 }  // namespace
@@ -813,12 +791,6 @@ int RunLinuxPrivacyGuard() {
         case LinuxPrivacyCommand::recover:
           privacy.Recover();
           break;
-        case LinuxPrivacyCommand::allow_local_unlock:
-          privacy.SetLocalUnlockAllowed(true);
-          break;
-        case LinuxPrivacyCommand::forbid_local_unlock:
-          privacy.SetLocalUnlockAllowed(false);
-          break;
         case LinuxPrivacyCommand::heartbeat:
           break;
         default:
@@ -839,13 +811,11 @@ int RunLinuxPrivacyGuard() {
     dirty |= before.isolated_output != after.isolated_output ||
              before.active != after.active ||
              before.recovered != after.recovered ||
-             before.emergency != after.emergency ||
              std::strcmp(before.failure, after.failure) != 0;
     if (dirty) {
       const auto& reply = privacy.Reply();
       if (send(socket, &reply, sizeof(reply), MSG_NOSIGNAL) == sizeof(reply)) {
         dirty = false;
-        privacy.AcknowledgeEmergency();
       } else if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)
         break;
     }

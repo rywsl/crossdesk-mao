@@ -240,7 +240,6 @@
 "互换 Ctrl 与 Cmd" = "Trocar Ctrl e Cmd";
 "拖动虚拟鼠标" = "Mover o mouse virtual";
 "被控端不支持直接输入中文，请更新 macOS 被控端；也可先复制文字，通过远控菜单的剪贴板发送后粘贴" = "O terminal controlado não suporta entrada direta de chinês. Atualize o terminal controlado pelo macOS; você também pode copiar o texto primeiro, enviá-lo pela área de transferência do menu do controle remoto e depois colá-lo";
-"被控端已通过组合键解除隐私屏。点击“锁定”将重新开启隐私屏，并禁止本机使用组合键解锁。" = "A tela de privacidade remota foi desbloqueada usando o atalho local. Bloqueie-o novamente para restaurar a privacidade e desativar o desbloqueio de atalhos locais.";
 "被控端平台：%1$@" = "Plataforma de terminal controlada:%1$@";
 "被控端版本过低，请升级到最新版本。" = "A versão controlada é muito baixa, atualize para a versão mais recente.";
 "被控端编码器" = "Codificador remoto";
@@ -291,7 +290,6 @@
 "当前屏幕未受保护，被控电脑前的人可能看到你的操作。" = "A tela está desprotegida. Quem estiver em frente ao computador remoto poderá ver suas ações.";
 "暂时无法确认隐私保护，被控电脑前的人可能看到你的操作。" = "Não foi possível confirmar a proteção da tela. Quem estiver em frente ao computador remoto poderá ver suas ações.";
 "隐私屏已开启" = "Privacidade ativada";
-"隐私屏已被解锁" = "Tela de privacidade desbloqueada";
 "隐私屏异常" = "Anormalidade na tela de privacidade";
 "隐私屏暂不可用" = "A tela de privacidade está temporariamente indisponível";
 "隐私屏状态已过期，等待电脑确认" = "O status da tela de privacidade expirou, aguardando confirmação do computador";

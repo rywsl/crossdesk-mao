@@ -25,8 +25,6 @@ enum class LinuxPrivacyCommand : uint8_t {
   enable_display_off_blocking,
   recover,
   heartbeat,
-  allow_local_unlock,
-  forbid_local_unlock,
 };
 
 struct LinuxPrivacyReply {
@@ -37,7 +35,6 @@ struct LinuxPrivacyReply {
   bool input_supported = false;
   bool active = false;
   bool recovered = true;
-  bool emergency = false;
   char capability_reason[256]{};
   char failure[256]{};
 };

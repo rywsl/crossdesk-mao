@@ -240,7 +240,6 @@ export global UiStrings {
     in-out property <string> auto-install-updates-hint;
     in-out property <string> save-remote-previews: "Save remote screen previews";
     in-out property <string> unknown-platform: "Unknown platform";
-    in-out property <string> privacy-local-unlock: "Allow privacy screen unlock while controlled";
     in-out property <string> auto-virtual-display: "Create a virtual display when no monitor is connected";
     in-out property <string> privacy-mode: "Privacy screen mode";
     in-out property <string> mute-local-audio: "Sound on controller only";
@@ -1107,7 +1106,6 @@ export component MainWindow inherits Window {
     in-out property <bool> auto-switch-microphone-input: true;
     in property <bool> privacy-setting-available: false;
     in-out property <bool> privacy-on-connect-enabled: false;
-    in-out property <bool> privacy-local-unlock-allowed: true;
     in property <bool> auto-virtual-display-available: false;
     in-out property <bool> auto-virtual-display: true;
     in property <bool> immersive-fullscreen-available: false;
@@ -4074,7 +4072,6 @@ export component MainWindow inherits Window {
                                     current-index <=> root.privacy-mode-index;
                                 }
                             }
-                            SettingsToggleRow { label: UiStrings.privacy-local-unlock; checked <=> root.privacy-local-unlock-allowed; enabled: root.privacy-setting-available; }
                             SettingsToggleRow { label: UiStrings.lock-on-disconnect; checked <=> root.lock-on-disconnect-enabled; enabled: root.lock-on-disconnect-available; }
                             if WakeUi.available: SettingsRow {
                                 label: GalleryStrings.texts[313];

@@ -682,7 +682,7 @@ export class MobileController {
   }
   private waylandPointer: boolean = false;
   pointer(x: number, y: number, flag: number, scroll: number): void {
-    if (this.state.viewOnly || this.state.modal === 'privacyUnlock' || this.state.modal === 'windowsUnlock') return;
+    if (this.state.viewOnly || this.state.modal === 'windowsUnlock') return;
     if (flag === 7 && this.state.invertWheel) scroll = -scroll;
     if (this.state.platform === 'linux' && (flag === 7 || flag === 8)) {
       this.send({ op: 'pointer', x: x, y: y, flag: 0, scroll: 0 });
@@ -705,13 +705,13 @@ export class MobileController {
     this.state.keyboardProfile = profile;
   }
   physicalKey(code: number, down: boolean): void {
-    if (this.state.viewOnly || this.state.modal === 'privacyUnlock' || this.state.modal === 'windowsUnlock') return;
+    if (this.state.viewOnly || this.state.modal === 'windowsUnlock') return;
     this.send({ op: 'key', code: code, down: down, text: this.state.gameMode ? '' : this.state.keyboardProfile,
       swap: this.state.platform === 'macos' && this.state.swapMacCtrlCmd });
   }
-  key(code: number, down: boolean): void { if (this.state.viewOnly || this.state.modal === 'privacyUnlock' || this.state.modal === 'windowsUnlock') return; this.send({ op: 'virtualKey', code: code, down: down }); }
+  key(code: number, down: boolean): void { if (this.state.viewOnly || this.state.modal === 'windowsUnlock') return; this.send({ op: 'virtualKey', code: code, down: down }); }
   chord(code: number, modifiers: number[] = []): void {
-    if (this.state.viewOnly || !this.state.ready || !this.state.consent || this.state.modal === 'privacyUnlock' || this.state.modal === 'windowsUnlock') return;
+    if (this.state.viewOnly || !this.state.ready || !this.state.consent || this.state.modal === 'windowsUnlock') return;
     this.send({ op: 'chord', code, modifiers: [17, 16, 18, 91].filter((key: number) => modifiers.includes(key)), connection: this.connection });
   }
   shortcut(code: number): void { this.chord(code, [this.state.platform === 'macos' ? 91 : 17]); }
@@ -1007,10 +1007,6 @@ export class MobileController {
     } catch { this.toast(tr("无法读取文档")); }
   }
   dismissPrivacyWarning(): void { this.state.privacyWarning = ''; }
-  dismissPrivacyUnlock(): void {
-    this.privacyScreen.unlockNotice = false;
-    if (this.state.modal === 'privacyUnlock') this.state.modal = '';
-  }
   lockPrivacy(): void { this.sendPrivacy(true); }
   togglePrivacy(): void { this.sendPrivacy(false); }
   private sendPrivacy(lock: boolean): void {
@@ -1032,12 +1028,6 @@ export class MobileController {
     this.state.privacyButtonTitle = this.privacyScreen.buttonTitle(now);
     this.state.privacyVisible = this.privacyScreen.desktopAvailable;
     this.state.privacyCanLock = !this.state.viewOnly && this.privacyScreen.canLock(now);
-    if (this.foreground && this.state.ready && this.privacyScreen.unlockNotice && !this.state.modal) {
-      this.release();
-      this.state.modal = 'privacyUnlock';
-    } else if (!this.privacyScreen.unlockNotice && this.state.modal === 'privacyUnlock') {
-      this.state.modal = '';
-    }
     this.state.privacyEnabled = this.privacyScreen.enabled(now);
     this.state.privacyActive = this.privacyScreen.active(); this.state.privacyCanToggle = this.privacyScreen.canToggle(now);
   }

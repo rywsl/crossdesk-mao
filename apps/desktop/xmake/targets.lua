@@ -407,7 +407,7 @@ function setup_targets()
             add_files("apps/desktop/src/platform/linux/privacy/*.cpp")
             add_syslinks("Xi", {public = true})
         end
-
+    target_end()
     if is_os("windows") then
         target("windows_virtual_display")
             set_kind("object")
@@ -431,6 +431,14 @@ function setup_targets()
         target("crossdesk_privacy_cursor_helper")
             set_kind("binary")
             add_files("apps/desktop/src/platform/windows/privacy/cursor_helper/main.cpp")
+    end
+
+    if is_plat("windows") then
+        target("windows_hdr_capture")
+            set_kind("static")
+            add_files("apps/desktop/src/platform/windows/screen_capturer/hdr_capture.cpp")
+            add_includedirs("apps/desktop/src/platform/windows/screen_capturer")
+            add_syslinks("d3dcompiler", "d3d11", "dxgi", "user32", {public = true})
     end
 
     target("screen_capturer")
@@ -893,12 +901,6 @@ function setup_targets()
         end
 
     if is_os("windows") then
-        target("windows_hdr_capture")
-            set_kind("static")
-            add_files("apps/desktop/src/platform/windows/screen_capturer/hdr_capture.cpp")
-            add_includedirs("apps/desktop/src/platform/windows/screen_capturer")
-            add_syslinks("d3dcompiler", "d3d11", "dxgi", "user32", {public = true})
-
         target("wgc_plugin")
             set_kind("shared")
             add_packages("libyuv")

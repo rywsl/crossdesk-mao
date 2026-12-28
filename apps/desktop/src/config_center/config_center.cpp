@@ -332,8 +332,6 @@ int ConfigCenter::Load(LoadMode mode) {
   enable_daemon_ = ini_->GetBoolValue(section_, "enable_daemon", enable_daemon_);
   enable_privacy_screen_.store(
       ini_->GetBoolValue(section_, "enable_privacy_screen", false));
-  privacy_local_unlock_allowed_.store(
-      ini_->GetBoolValue(section_, "privacy_local_unlock_allowed", true));
 #ifdef __APPLE__
   auto_virtual_display_.store(ini_->GetBoolValue(section_, "auto_virtual_display", true));
   macos_immersive_fullscreen_.store(ini_->GetBoolValue(section_, "macos_immersive_fullscreen", true));
@@ -529,8 +527,6 @@ int ConfigCenter::Save() {
   ini_->SetBoolValue(section_, "enable_daemon", enable_daemon_);
   ini_->SetBoolValue(section_, "enable_privacy_screen",
                     enable_privacy_screen_.load());
-  ini_->SetBoolValue(section_, "privacy_local_unlock_allowed",
-                    privacy_local_unlock_allowed_.load());
 #ifdef __APPLE__
   ini_->SetBoolValue(section_, "auto_virtual_display", auto_virtual_display_.load());
   ini_->SetBoolValue(section_, "macos_immersive_fullscreen", macos_immersive_fullscreen_.load());
@@ -1178,18 +1174,6 @@ int ConfigCenter::SetPrivacyScreen(bool enable_privacy_screen) {
   enable_privacy_screen_.store(enable_privacy_screen);
   LOG_INFO("Privacy screen on incoming connection: {}", enable_privacy_screen);
   return 0;
-}
-
-int ConfigCenter::SetPrivacyLocalUnlock(bool allowed) {
-  if (privacy_local_unlock_allowed_.load() == allowed) return 0;
-  if (StoreValues({{"privacy_local_unlock_allowed", allowed ? "true" : "false"}}) != 0)
-    return -1;
-  privacy_local_unlock_allowed_.store(allowed);
-  return 0;
-}
-
-bool ConfigCenter::IsPrivacyLocalUnlockAllowed() const {
-  return privacy_local_unlock_allowed_.load();
 }
 
 #ifdef __APPLE__

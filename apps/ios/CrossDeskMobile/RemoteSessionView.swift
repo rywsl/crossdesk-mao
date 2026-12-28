@@ -252,7 +252,7 @@ struct RemoteSessionView: View {
                         keyboardViewportChanged: keyboardInputVisible ? { keyboardViewport = $0 } : nil,
                         hardwareInputEnabled: !session.viewOnly && session.isConnected && session.hasVideoFrame && scenePhase == .active
                             && !gameActive && !statusMenuVisible && !disconnectConfirmationVisible
-                            && fileSelection == nil && !shortcutManagerVisible && !session.privacyScreen.unlockNotice
+                            && fileSelection == nil && !shortcutManagerVisible
                             && !session.windowsUnlockPrompt && session.windowsUnlockNotice == nil
                             && session.remoteUpdateMessage == nil,
                         supportsPreciseWheel: session.supportsPreciseWheel,
@@ -380,9 +380,6 @@ struct RemoteSessionView: View {
             floatingStatusControls(mouseLayout: mouseLayout)
                 .zIndex(30)
 
-            if session.isConnected && session.privacyScreen.unlockNotice {
-                privacyUnlockOverlay.zIndex(60)
-            }
             if disconnectConfirmationVisible {
                 disconnectConfirmationOverlay
                     .zIndex(50)
@@ -434,23 +431,15 @@ struct RemoteSessionView: View {
             Button("确认", role: .cancel) { session.windowsUnlockNotice = nil }
         } message: { Text(session.windowsUnlockNotice ?? "") }
         .alert(NSLocalizedString("升级提示", comment: ""), isPresented: Binding(
-            get: { !session.privacyScreen.unlockNotice && !session.windowsUnlockPrompt && session.windowsUnlockNotice == nil && session.remoteUpdateMessage != nil },
-            set: { if !$0 && !session.privacyScreen.unlockNotice { session.dismissRemoteUpdate() } }
+            get: { !session.windowsUnlockPrompt && session.windowsUnlockNotice == nil && session.remoteUpdateMessage != nil },
+            set: { if !$0 { session.dismissRemoteUpdate() } }
         )) {
             Button(NSLocalizedString("知道了", comment: ""), role: .cancel) { session.dismissRemoteUpdate() }
         } message: {
             Text(session.remoteUpdateMessage ?? "")
         }
-        .onValueChange(of: session.privacyScreen.unlockNotice) { visible in
-            if visible {
-                gameActive = false
-                mouseInput.releaseAll()
-                keyboardInputVisible = false
-                shortcutManagerVisible = false
-            }
-        }
         .onAppear {
-            gameActive = !session.viewOnly && session.preferences.gameMode && !session.privacyScreen.unlockNotice && !session.windowsUnlockPrompt
+            gameActive = !session.viewOnly && session.preferences.gameMode && !session.windowsUnlockPrompt
             mouseInput.send = { x, y, flag, wheel in
                 cursorPosition = CGPoint(x: CGFloat(x), y: CGFloat(y))
                 if flag == 1 || flag == 3 || flag == 5 { systemKeyboardContext.remoteFocusWillChange() }
@@ -526,7 +515,7 @@ struct RemoteSessionView: View {
         .onReceive(session.editableFieldTapped) { _ in
             guard scenePhase == .active, !gameActive, !statusMenuVisible, !shortcutManagerVisible,
                   !session.pictureInPicture.isRendering, !session.pictureInPicture.isPaused,
-                  !session.privacyScreen.unlockNotice, !session.windowsUnlockPrompt,
+                  !session.windowsUnlockPrompt,
                   !disconnectConfirmationVisible, fileSelection == nil,
                   !keyboardInputVisible, GCKeyboard.coalesced == nil else { return }
             keyboardMode = .system
@@ -563,42 +552,13 @@ struct RemoteSessionView: View {
             }
         }
         .fullScreenCover(isPresented: $shortcutManagerVisible, onDismiss: {
-            if session.isConnected && scenePhase == .active && !session.privacyScreen.unlockNotice {
+            if session.isConnected && scenePhase == .active {
                 keyboardMode = .shortcuts
                 keyboardInputVisible = true
             }
         }) {
             RemoteShortcutManager(store: shortcutStore, platform: shortcutManagerPlatform)
         }
-    }
-
-    private var privacyUnlockOverlay: some View {
-        ZStack {
-            Color.black.opacity(0.28).ignoresSafeArea().contentShape(Rectangle()).onTapGesture { }
-            VStack(spacing: 0) {
-                VStack(spacing: 12) {
-                    Text(NSLocalizedString("隐私屏已被解锁", comment: "")).font(.headline)
-                    Text(NSLocalizedString("被控端已通过组合键解除隐私屏。点击“锁定”将重新开启隐私屏，并禁止本机使用组合键解锁。", comment: ""))
-                        .font(.subheadline).foregroundStyle(MobileTheme.secondary)
-                    let feedback = session.privacyScreen.feedback(at: session.privacyClock)
-                    if !feedback.isEmpty { Text(feedback).font(.caption).foregroundStyle(MobileTheme.secondary) }
-                }.padding(24)
-                Divider()
-                HStack(spacing: 0) {
-                    Button(NSLocalizedString("确认", comment: "")) { session.privacyScreen.unlockNotice = false }
-                        .frame(maxWidth: .infinity, minHeight: 48)
-                    Divider().frame(height: 48)
-                    Button(NSLocalizedString("锁定", comment: "")) { session.lockPrivacyScreen() }
-                        .fontWeight(.semibold).frame(maxWidth: .infinity, minHeight: 48)
-                        .disabled(session.viewOnly || !session.privacyScreen.canLock(at: session.privacyClock))
-                }
-            }
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
-            .clipShape(RoundedRectangle(cornerRadius: 16))
-            .shadow(color: .black.opacity(0.2), radius: 18, y: 7)
-            .frame(maxWidth: 380).padding(20)
-        }
-        .accessibilityAddTraits(.isModal)
     }
 
     private var disconnectMessage: LocalizedStringKey {
@@ -2640,7 +2600,7 @@ private struct FloatingVideoSettings: View {
     var body: some View {
         let display = session.displayResolutions.display(session.selectedDisplay)
         let canChooseResolution = !session.viewOnly && session.isConnected && !session.displayResolutions.pending
-            && !session.privacyScreen.unlockNotice && display?.modes.isEmpty == false
+            && display?.modes.isEmpty == false
 
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 5) {

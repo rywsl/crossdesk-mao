@@ -172,7 +172,7 @@ void GuiRuntime::HandleWindowsServiceIntegration() {
   }
   if (pending_windows_service_sas_.exchange(false, std::memory_order_relaxed)) {
     if (privacy_.Engaged()) {
-      privacy_.Fail("Security shortcut requested; privacy screen will turn off");
+      privacy_.Fail("Secure desktop requested; privacy screen will turn off");
     }
     windows_service_worker_->RequestSas();
   }

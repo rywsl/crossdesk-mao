@@ -226,7 +226,6 @@ inline int ApplyMainWindowStrings(
   strings.set_auto_install_updates_hint(Text(localization::auto_install_updates_hint[language]));
   strings.set_save_remote_previews(Text(localization::save_remote_previews[language]));
   strings.set_unknown_platform(Text(localization::unknown_platform[language]));
-  strings.set_privacy_local_unlock(Text(localization::privacy_local_unlock[language]));
   strings.set_auto_virtual_display(Text(localization::auto_virtual_display[language]));
   strings.set_immersive_fullscreen(Text(localization::immersive_fullscreen[language]));
   strings.set_immersive_fullscreen_hint(Text(localization::immersive_fullscreen_hint[language]));
@@ -374,10 +373,6 @@ inline int ApplyStreamWindowStrings(
   strings.set_open_display_window(Text(localization::Literal("在独立窗口中打开", language)));
   strings.set_cannot_open_display_window(Text(localization::Literal("无法将此屏幕分离为独立窗口。", language)));
   strings.set_display_window_quality_hint(Text(localization::Literal("同时显示多路画面可能会影响画质体验。", language)));
-  strings.set_privacy_unlocked_title(Text(localization::privacy_unlocked_title[language]));
-  strings.set_privacy_unlocked_message(Text(localization::privacy_unlocked_message[language]));
-  strings.set_privacy_unlock_confirm(Text(localization::privacy_unlock_confirm[language]));
-  strings.set_privacy_unlock_lock(Text(localization::privacy_unlock_lock[language]));
   strings.set_privacy_enable(Text(localization::privacy_enable[language]));
   strings.set_privacy_disable(Text(localization::privacy_disable[language]));
   strings.set_view_only(Text(localization::Literal("仅观看", language)));

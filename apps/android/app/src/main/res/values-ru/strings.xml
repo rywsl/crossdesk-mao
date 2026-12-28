@@ -250,7 +250,6 @@
     <string name="text_2e567e3045bf92aa" formatted="false">"Обратить прокрутку"</string>
     <string name="text_7d1a4301da31092e" formatted="false">"Поменять Ctrl и Cmd"</string>
     <string name="text_537f1d58c460e682" formatted="false">"Перетащить виртуальную мышь"</string>
-    <string name="text_62c199f37bf95869" formatted="false">"Приватный экран отключён локальным сочетанием клавиш. Заблокируйте его снова, чтобы восстановить защиту и запретить локальную разблокировку."</string>
     <string name="text_a569ce729c1d6e19" formatted="false">"Управляемая версия слишком низкая, обновите ее до последней версии."</string>
     <string name="text_d814476826827b78" formatted="false">"Кодер удалённой стороны"</string>
     <string name="text_488402883e27f6f0" formatted="false">"Текст для отправки на удаленный конец"</string>
@@ -318,7 +317,6 @@
     <string name="text_11a35e83a67480ee" formatted="false">"Экран не защищён. Люди рядом с удалённым компьютером могут видеть ваши действия."</string>
     <string name="text_934c8d0236b295ed" formatted="false">"Не удалось подтвердить защиту экрана. Люди рядом с удалённым компьютером могут видеть ваши действия."</string>
     <string name="text_bbef0eac0c04f214" formatted="false">"Приватный экран вкл."</string>
-    <string name="text_0c7535f7c5e43b6f" formatted="false">"Приватный экран разблокирован"</string>
     <string name="text_b62ac3dfb606c00b" formatted="false">"Неисправность экрана конфиденциальности."</string>
     <string name="text_598a2747dbd21dd5" formatted="false">"Экран конфиденциальности временно недоступен."</string>
     <string name="text_4d59be3c75189032" formatted="false">"Срок действия статуса экрана конфиденциальности истек, ожидание подтверждения от компьютера."</string>

@@ -38,14 +38,12 @@ void PrivacyInputGuard::Fault(const std::string& operation, DWORD code) {
   PostMessageW(owner_, WM_NULL, 0, 0);
 }
 
-bool PrivacyInputGuard::Start(HWND owner, UINT exit_message,
-                              std::string& error) {
+bool PrivacyInputGuard::Start(HWND owner, std::string& error) {
   if (thread_.joinable()) {
     error = "Privacy input thread is already running";
     return false;
   }
   owner_ = owner;
-  exit_message_ = exit_message;
   healthy_.store(false);
   {
     std::lock_guard lock(error_mutex_);
@@ -140,9 +138,6 @@ bool PrivacyInputGuard::ReleasePressedInputs() {
   std::array<bool, 256> pressed{};
   for (int key = 1; key < 256; ++key)
     pressed[key] = (GetAsyncKeyState(key) & 0x8000) != 0;
-  // Keep held modifiers available to the physical emergency-exit chord.
-  // Our injected releases intentionally do not clear this hook-side state.
-  physical_keys_ = pressed;
 
   std::vector<INPUT> releases;
   for (int key = 1; key < 256; ++key) {
@@ -291,7 +286,6 @@ void PrivacyInputGuard::Run() {
   for (auto hook : retired_) unhook(hook);
   keyboard_ = mouse_ = nullptr;
   retired_.clear();
-  physical_keys_.fill(false);
   current_ = nullptr;
   running_.store(false);
   PostMessageW(owner_, WM_NULL, 0, 0);
@@ -307,15 +301,6 @@ LRESULT CALLBACK PrivacyInputGuard::KeyboardHook(int code, WPARAM wp,
   if ((key.flags & LLKHF_INJECTED) &&
       key.dwExtraInfo == kInjectedKeyboardInputMarker)
     return CallNextHookEx(nullptr, code, wp, lp);
-  if (!(key.flags & LLKHF_INJECTED) && key.vkCode < 256) {
-    self->physical_keys_[key.vkCode] = !(key.flags & LLKHF_UP);
-    const auto& keys = self->physical_keys_;
-    if (key.vkCode == VK_F12 && !(key.flags & LLKHF_UP) &&
-        (keys[VK_LCONTROL] || keys[VK_RCONTROL]) &&
-        (keys[VK_LMENU] || keys[VK_RMENU]) &&
-        (keys[VK_LSHIFT] || keys[VK_RSHIFT]))
-      PostMessageW(self->owner_, self->exit_message_, 0, 0);
-  }
   return 1;
 }
 

@@ -240,7 +240,6 @@
 "互换 Ctrl 与 Cmd" = "Swap Ctrl and Cmd";
 "拖动虚拟鼠标" = "Drag virtual mouse";
 "被控端不支持直接输入中文，请更新 macOS 被控端；也可先复制文字，通过远控菜单的剪贴板发送后粘贴" = "The controlled terminal does not support direct input of Chinese, please update the macOS controlled terminal; you can also copy the text first, send it through the clipboard of the remote control menu and then paste it";
-"被控端已通过组合键解除隐私屏。点击“锁定”将重新开启隐私屏，并禁止本机使用组合键解锁。" = "The remote privacy screen was unlocked using the local shortcut. Lock it again to restore privacy and disable local shortcut unlocking.";
 "被控端平台：%1$@" = "Controlled terminal platform:%1$@";
 "被控端版本过低，请升级到最新版本。" = "The controlled version is too low, please upgrade to the latest version.";
 "被控端编码器" = "Remote encoder";
@@ -291,7 +290,6 @@
 "当前屏幕未受保护，被控电脑前的人可能看到你的操作。" = "The screen is unprotected. People at the remote computer may see what you do.";
 "暂时无法确认隐私保护，被控电脑前的人可能看到你的操作。" = "Privacy protection is unconfirmed. People at the remote computer may see what you do.";
 "隐私屏已开启" = "Privacy screen on";
-"隐私屏已被解锁" = "Privacy screen unlocked";
 "隐私屏异常" = "Privacy screen abnormality";
 "隐私屏暂不可用" = "Privacy screen is temporarily unavailable";
 "隐私屏状态已过期，等待电脑确认" = "Privacy screen status has expired, waiting for computer confirmation";

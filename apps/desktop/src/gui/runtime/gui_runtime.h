@@ -610,7 +610,6 @@ class GuiRuntime : protected gui_detail::GuiState {
     std::optional<DisplayResolutionInfo> source;  // Protected by native_display_resolution_mutex
     bool waiting_for_evdi = false;
     bool evdi_disabled = false;  // guarded by native_display_resolution_mutex
-    uint32_t local_unlock_revision = 0;
   } linux_viewport_;
   bool StartEvdi(const DisplayResolutionInfo& target, PendingDisplayResolution& command);
   void StopEvdi(bool disable = false);

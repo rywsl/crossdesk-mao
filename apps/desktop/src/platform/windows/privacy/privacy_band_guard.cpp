@@ -19,7 +19,7 @@ namespace crossdesk {
 namespace {
 PrivacyCoverStyle CoverStyle(const PrivacyScreenText& text) {
   if (text.black_screen) return PrivacyCoverStyle::black;
-  return text.allow_local_unlock ? PrivacyCoverStyle::unlock_hint : PrivacyCoverStyle::branded;
+  return PrivacyCoverStyle::branded;
 }
 
 struct ScopedHandle {
@@ -152,16 +152,6 @@ bool PrivacyBandGuard::Start(const PrivacyScreenText& text,
     return Failed("Map high-band broker IPC", error);
   }
   new (shared_) PrivacyBandShared{};
-  // Immutable after process startup; no cross-process string objects or
-  // concurrent writes while the window thread paints.
-  if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,
-                           text.unlock_hint.c_str(), -1, shared_->unlock_hint,
-                           static_cast<int>(std::size(shared_->unlock_hint))))
-    return Failed("Encode privacy screen text", error);
-  if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,
-                           text.locked_hint.c_str(), -1, shared_->locked_hint,
-                           static_cast<int>(std::size(shared_->locked_hint))))
-    return Failed("Encode locked privacy screen text", error);
   shared_->cover_style = static_cast<LONG>(CoverStyle(text));
   shared_->parent_pid = GetCurrentProcessId();
   HANDLE handles[] = {parent.value, stop_, ready_, mapping_};

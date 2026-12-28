@@ -250,7 +250,6 @@
     <string name="text_2e567e3045bf92aa" formatted="false">"Invertir desplazamiento"</string>
     <string name="text_7d1a4301da31092e" formatted="false">"Intercambiar Ctrl y Cmd"</string>
     <string name="text_537f1d58c460e682" formatted="false">"Mover el ratón virtual"</string>
-    <string name="text_62c199f37bf95869" formatted="false">"La pantalla de privacidad remota se desbloqueó usando el acceso directo local. Bloquéelo nuevamente para restaurar la privacidad y deshabilitar el desbloqueo de accesos directos locales."</string>
     <string name="text_a569ce729c1d6e19" formatted="false">"La versión controlada es demasiado baja; actualice a la última versión."</string>
     <string name="text_d814476826827b78" formatted="false">"Codificador remoto"</string>
     <string name="text_488402883e27f6f0" formatted="false">"Texto a enviar al extremo remoto"</string>
@@ -318,7 +317,6 @@
     <string name="text_11a35e83a67480ee" formatted="false">"La pantalla está desprotegida. Quienes estén frente al equipo remoto podrían ver lo que haces."</string>
     <string name="text_934c8d0236b295ed" formatted="false">"No se ha podido confirmar la protección de la pantalla. Quienes estén frente al equipo remoto podrían ver lo que haces."</string>
     <string name="text_bbef0eac0c04f214" formatted="false">"Privacidad activada"</string>
-    <string name="text_0c7535f7c5e43b6f" formatted="false">"Pantalla de privacidad desbloqueada"</string>
     <string name="text_b62ac3dfb606c00b" formatted="false">"Anormalidad en la pantalla de privacidad"</string>
     <string name="text_598a2747dbd21dd5" formatted="false">"La pantalla de privacidad no está disponible temporalmente"</string>
     <string name="text_4d59be3c75189032" formatted="false">"El estado de la pantalla de privacidad ha caducado, esperando confirmación por computadora"</string>

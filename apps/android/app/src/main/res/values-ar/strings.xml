@@ -250,7 +250,6 @@
     <string name="text_2e567e3045bf92aa" formatted="false">"عكس اتجاه التمرير"</string>
     <string name="text_7d1a4301da31092e" formatted="false">"تبديل Ctrl وCmd"</string>
     <string name="text_537f1d58c460e682" formatted="false">"سحب الفأرة الافتراضية"</string>
-    <string name="text_62c199f37bf95869" formatted="false">"فُتح قفل شاشة الخصوصية على الجهاز المتحكَّم به باستخدام الاختصار. اضغط «قفل» لإعادة تشغيل شاشة الخصوصية ومنع فتح قفلها بالاختصار من ذلك الجهاز."</string>
     <string name="text_a569ce729c1d6e19" formatted="false">"إصدار CrossDesk على الجهاز المتحكَّم به قديم جدًا، حدّثه إلى أحدث إصدار."</string>
     <string name="text_d814476826827b78" formatted="false">"مُرمِّز الجهاز المتحكَّم به"</string>
     <string name="text_488402883e27f6f0" formatted="false">"النص المراد إرساله إلى الجهاز البعيد"</string>
@@ -318,7 +317,6 @@
     <string name="text_11a35e83a67480ee" formatted="false">"الشاشة الحالية غير محمية، وقد يرى من أمام الكمبيوتر المتحكَّم به ما تفعله."</string>
     <string name="text_934c8d0236b295ed" formatted="false">"تعذّر تأكيد حماية الخصوصية حاليًا، وقد يرى من أمام الكمبيوتر المتحكَّم به ما تفعله."</string>
     <string name="text_bbef0eac0c04f214" formatted="false">"شاشة الخصوصية مفعّلة"</string>
-    <string name="text_0c7535f7c5e43b6f" formatted="false">"فُتح قفل شاشة الخصوصية"</string>
     <string name="text_b62ac3dfb606c00b" formatted="false">"خلل في شاشة الخصوصية"</string>
     <string name="text_598a2747dbd21dd5" formatted="false">"شاشة الخصوصية غير متاحة مؤقتًا"</string>
     <string name="text_4d59be3c75189032" formatted="false">"انتهت صلاحية حالة شاشة الخصوصية، بانتظار تأكيد الكمبيوتر"</string>

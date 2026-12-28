@@ -522,8 +522,7 @@ std::string RemoteAction::ToJson(const RemoteAction& action) {
           {"overlay_active", action.ps.overlay_active},
           {"input_blocked", action.ps.input_blocked},
           {"remote_paused", action.ps.remote_paused},
-          {"revision", action.ps.revision}, {"reason", action.ps.reason},
-          {"local_unlock_revision", action.ps.local_unlock_revision}};
+          {"revision", action.ps.revision}, {"reason", action.ps.reason}};
       if (action.ps.physical_displays_off)
         object["privacy_status"]["physical_displays_off"] = true;
       if (action.ps.supported && action.ps.lock_screen_supported)
@@ -971,12 +970,6 @@ bool RemoteAction::FromJson(const std::string& json_string,
         output.ps.lock_screen_supported = output.ps.supported &&
             status.value("lock_screen_supported", json{}) == true;
         output.ps.revision = status.at("revision").get<uint32_t>();
-        output.ps.local_unlock_revision = 0;
-        if (const auto event = status.find("local_unlock_revision"); event != status.end()) {
-          if (!event->is_number_integer() || event->get<int64_t>() < 0 ||
-              event->get<uint64_t>() > UINT32_MAX) return false;
-          output.ps.local_unlock_revision = event->get<uint32_t>();
-        }
         std::memcpy(output.ps.reason, reason.c_str(), reason.size() + 1);
         // Never render a contradictory success from a malformed peer.
         if (output.ps.state == PrivacyState::on &&

@@ -13,9 +13,6 @@
 namespace crossdesk {
 
 struct PrivacyScreenText {
-  std::string unlock_hint = "To turn off the privacy screen, press";
-  std::string locked_hint = "Privacy screen is on. Local unlocking is disabled.";
-  bool allow_local_unlock = true;
   bool black_screen = false;
   bool display_off = false;  // Selected when starting privacy; held until recovery.
 };
@@ -31,7 +28,6 @@ struct PrivacyCapabilities {
 
 struct PrivacyHealth {
   std::string failure;
-  bool emergency_exit = false;
   bool ready = true;
   bool verification_pending = false;  // Report uncertainty while keeping an active cover.
   // Only for a continuously isolated output whose capture owner has already
@@ -50,7 +46,7 @@ class PrivacyBackend {
   virtual PrivacyCapabilities QueryForMode(bool display_off) { return Query(); }
   virtual bool Enable(bool block_input, const PrivacyScreenText& text,
                       std::string& error) = 0;
-  // Update a live cover and its local shortcut policy without exposing the desktop.
+  // Update a live cover without exposing the desktop.
   virtual void UpdateText(const PrivacyScreenText& text) {}
   virtual void Recover() = 0;
   virtual bool IsRecovered() const = 0;

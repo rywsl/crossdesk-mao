@@ -11,10 +11,8 @@
 
 namespace crossdesk {
 // The branded cover requires the CrossDesk icon. The black cover needs no assets.
-NSView* CreateMacPrivacyCoverView(NSRect frame, NSString* hint, bool allow_local_unlock = true,
-                                  bool black_screen = false);
-bool UpdateMacPrivacyCoverView(NSView* view, NSString* hint, bool allow_local_unlock,
-                               bool black_screen = false);
+NSView* CreateMacPrivacyCoverView(NSRect frame, bool black_screen = false);
+bool UpdateMacPrivacyCoverView(NSView* view, bool black_screen = false);
 }
 
 #endif

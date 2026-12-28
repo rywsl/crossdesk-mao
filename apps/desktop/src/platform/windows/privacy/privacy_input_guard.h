@@ -9,7 +9,6 @@
 
 #include <Windows.h>
 
-#include <array>
 #include <atomic>
 #include <mutex>
 #include <string>
@@ -23,7 +22,7 @@ namespace crossdesk {
 class PrivacyInputGuard {
  public:
   ~PrivacyInputGuard();
-  bool Start(HWND owner, UINT exit_message, std::string& error);
+  bool Start(HWND owner, std::string& error);
   void Stop();
   bool Healthy(std::string& error) const;
   bool stopped() const { return !thread_.joinable(); }
@@ -41,7 +40,6 @@ class PrivacyInputGuard {
   HANDLE stop_ = nullptr;
   HANDLE ready_ = nullptr;
   HWND owner_ = nullptr;
-  UINT exit_message_ = 0;
   std::atomic<bool> healthy_{false};
   std::atomic<bool> running_{false};
   std::atomic<ULONGLONG> last_pump_{0};
@@ -50,7 +48,6 @@ class PrivacyInputGuard {
   HHOOK keyboard_ = nullptr;
   HHOOK mouse_ = nullptr;
   std::vector<HHOOK> retired_;
-  std::array<bool, 256> physical_keys_{};
   inline static thread_local PrivacyInputGuard* current_ = nullptr;
 };
 

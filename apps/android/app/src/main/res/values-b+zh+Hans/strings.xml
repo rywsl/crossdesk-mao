@@ -250,7 +250,6 @@
     <string name="text_2e567e3045bf92aa" formatted="false">"翻转滚轮方向"</string>
     <string name="text_7d1a4301da31092e" formatted="false">"互换 Ctrl 与 Cmd"</string>
     <string name="text_537f1d58c460e682" formatted="false">"拖动虚拟鼠标"</string>
-    <string name="text_62c199f37bf95869" formatted="false">"被控端已通过组合键解除隐私屏。点击“锁定”将重新开启隐私屏，并禁止本机使用组合键解锁。"</string>
     <string name="text_a569ce729c1d6e19" formatted="false">"被控端版本过低，请升级到最新版本。"</string>
     <string name="text_d814476826827b78" formatted="false">"被控端编码器"</string>
     <string name="text_488402883e27f6f0" formatted="false">"要发送到远端的文本"</string>
@@ -318,7 +317,6 @@
     <string name="text_11a35e83a67480ee" formatted="false">"当前屏幕未受保护，被控电脑前的人可能看到你的操作。"</string>
     <string name="text_934c8d0236b295ed" formatted="false">"暂时无法确认隐私保护，被控电脑前的人可能看到你的操作。"</string>
     <string name="text_bbef0eac0c04f214" formatted="false">"隐私屏已开启"</string>
-    <string name="text_0c7535f7c5e43b6f" formatted="false">"隐私屏已被解锁"</string>
     <string name="text_b62ac3dfb606c00b" formatted="false">"隐私屏异常"</string>
     <string name="text_598a2747dbd21dd5" formatted="false">"隐私屏暂不可用"</string>
     <string name="text_4d59be3c75189032" formatted="false">"隐私屏状态已过期，等待电脑确认"</string>

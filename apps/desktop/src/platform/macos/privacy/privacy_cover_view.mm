@@ -51,64 +51,10 @@ CGFloat TextHeight(NSAttributedString* text, CGFloat width) {
                                     options:kTextOptions].size.height);
 }
 
-void DrawUnlockInstructions(NSString* value, NSSize size, CGFloat scale,
-                            CGFloat brand_top) {
-  NSColor* foreground = [NSColor colorWithSRGBRed:229.0 / 255 green:233.0 / 255
-                                           blue:240.0 / 255 alpha:1];
-  NSColor* muted = [NSColor colorWithSRGBRed:166.0 / 255 green:174.0 / 255
-                                      blue:186.0 / 255 alpha:1];
-  NSAttributedString* hint = Text(value, 17 * scale, NSFontWeightRegular, muted,
-                                   NSTextAlignmentCenter);
-  NSAttributedString* plus = Text(@"+", 16 * scale, NSFontWeightRegular, muted);
-  const CGFloat text_width = 420 * scale;
-  const CGFloat hint_height = TextHeight(hint, text_width);
-  const CGFloat key_height = 44 * scale, key_gap = 28 * scale;
-  const CGFloat line_gap = 16 * scale;
-  NSArray<NSString*>* keys = @[@"Control", @"Option", @"Shift", @"Esc"];
-  NSMutableArray<NSAttributedString*>* labels = [NSMutableArray array];
-  std::array<CGFloat, 4> widths{};
-  CGFloat row_width = key_gap * (keys.count - 1);
-  for (NSUInteger i = 0; i < keys.count; ++i) {
-    NSAttributedString* label = Text(keys[i], 16 * scale, NSFontWeightSemibold, foreground);
-    [labels addObject:label];
-    widths[i] = std::max(48 * scale, std::ceil(label.size.width) + 28 * scale);
-    row_width += widths[i];
-  }
-  const CGFloat content_height = hint_height + line_gap + key_height;
-  // Center the instructions independently of the footer, leaving room on short displays.
-  const CGFloat top = std::max(32 * scale, std::min((size.height - content_height) / 2,
-      brand_top - 32 * scale - content_height));
-  [hint drawWithRect:NSMakeRect((size.width - text_width) / 2, top, text_width, hint_height)
-             options:kTextOptions];
-  const CGFloat key_top = top + hint_height + line_gap;
-  CGFloat left = (size.width - row_width) / 2;
-  for (NSUInteger i = 0; i < keys.count; ++i) {
-    NSRect bounds = NSMakeRect(left, key_top, widths[i], key_height);
-    NSBezierPath* key = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(bounds, scale / 2, scale / 2)
-                                                     xRadius:8 * scale yRadius:8 * scale];
-    [[NSColor colorWithSRGBRed:16.0 / 255 green:19.0 / 255 blue:24.0 / 255 alpha:1] setFill];
-    [key fill];
-    [[NSColor colorWithSRGBRed:52.0 / 255 green:58.0 / 255 blue:68.0 / 255 alpha:1] setStroke];
-    key.lineWidth = scale;
-    [key stroke];
-    NSAttributedString* label = labels[i];
-    [label drawAtPoint:NSMakePoint(left + (widths[i] - label.size.width) / 2,
-                                  key_top + (key_height - label.size.height) / 2)];
-    left += widths[i];
-    if (i + 1 < keys.count) {
-      [plus drawAtPoint:NSMakePoint(left + (key_gap - plus.size.width) / 2,
-                                   key_top + (key_height - plus.size.height) / 2)];
-      left += key_gap;
-    }
-  }
-}
-
 }
 
 @interface CrossDeskPrivacyCoverView : NSView
 @property(nonatomic, strong) NSImage* logo;
-@property(nonatomic, copy) NSString* unlockHint;
-@property(nonatomic) BOOL allowLocalUnlock;
 @property(nonatomic) BOOL blackScreen;
 @end
 
@@ -130,7 +76,7 @@ void DrawUnlockInstructions(NSString* value, NSSize size, CGFloat scale,
   const CGFloat logo_size = 60 * scale;
   const CGFloat brand_text_width = std::ceil(brand.size.width);
   const CGFloat brand_text_height = std::ceil(brand.size.height);
-  // Keep the corner branding fixed when local unlocking is toggled.
+  // Keep the corner branding fixed while privacy is active.
   const CGFloat brand_bottom = height - margin;
   const CGFloat logo_top = brand_bottom - logo_size;
   [self.logo drawInRect:NSMakeRect(margin, logo_top, logo_size, logo_size)
@@ -140,30 +86,23 @@ void DrawUnlockInstructions(NSString* value, NSSize size, CGFloat scale,
   [brand drawWithRect:NSMakeRect(text_left, brand_bottom - brand_text_height,
                                 brand_text_width, brand_text_height)
              options:kTextOptions];
-  if (!self.allowLocalUnlock) return;
-  DrawUnlockInstructions(self.unlockHint, self.bounds.size, scale,
-                         brand_bottom - std::max(logo_size, brand_text_height));
 }
 @end
 
 namespace crossdesk {
-bool UpdateMacPrivacyCoverView(NSView* view, NSString* hint, bool allow_local_unlock,
-                               bool black_screen) {
+bool UpdateMacPrivacyCoverView(NSView* view, bool black_screen) {
   auto* cover = static_cast<CrossDeskPrivacyCoverView*>(view);
   if (!black_screen && !cover.logo) {
     cover.logo = LoadPrivacyLogo();
     if (!cover.logo) return false;
   }
-  cover.unlockHint = hint ?: @"To turn off the privacy screen, press";
-  cover.allowLocalUnlock = allow_local_unlock;
   cover.blackScreen = black_screen;
   cover.needsDisplay = YES;
   return true;
 }
-NSView* CreateMacPrivacyCoverView(NSRect frame, NSString* unlock_hint, bool allow_local_unlock,
-                                  bool black_screen) {
+NSView* CreateMacPrivacyCoverView(NSRect frame, bool black_screen) {
   auto* view = [[CrossDeskPrivacyCoverView alloc] initWithFrame:frame];
-  if (!UpdateMacPrivacyCoverView(view, unlock_hint, allow_local_unlock, black_screen)) return nil;
+  if (!UpdateMacPrivacyCoverView(view, black_screen)) return nil;
   view.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
   return view;
 }

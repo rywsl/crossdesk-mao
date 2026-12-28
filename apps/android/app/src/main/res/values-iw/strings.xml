@@ -250,7 +250,6 @@
     <string name="text_2e567e3045bf92aa" formatted="false">"היפוך כיוון הגלילה"</string>
     <string name="text_7d1a4301da31092e" formatted="false">"החלפת Ctrl ו-Cmd"</string>
     <string name="text_537f1d58c460e682" formatted="false">"גרירת העכבר הווירטואלי"</string>
-    <string name="text_62c199f37bf95869" formatted="false">"מסך הפרטיות במכשיר המרוחק בוטל בקיצור מקשים מקומי. נעילה מחדש תחזיר את מסך הפרטיות ותחסום את הביטול בקיצור מקומי."</string>
     <string name="text_a569ce729c1d6e19" formatted="false">"הגרסה במכשיר הנשלט ישנה מדי. צריך לעדכן לגרסה האחרונה."</string>
     <string name="text_d814476826827b78" formatted="false">"מקודד במכשיר המרוחק"</string>
     <string name="text_488402883e27f6f0" formatted="false">"טקסט לשליחה למכשיר המרוחק"</string>
@@ -318,7 +317,6 @@
     <string name="text_11a35e83a67480ee" formatted="false">"המסך אינו מוגן. מי שנמצא ליד המחשב המרוחק עשוי לראות את הפעולות שלך."</string>
     <string name="text_934c8d0236b295ed" formatted="false">"לא ניתן לאשר שהגנת הפרטיות פעילה. מי שנמצא ליד המחשב המרוחק עשוי לראות את הפעולות שלך."</string>
     <string name="text_bbef0eac0c04f214" formatted="false">"מסך הפרטיות פועל"</string>
-    <string name="text_0c7535f7c5e43b6f" formatted="false">"הנעילה של מסך הפרטיות בוטלה"</string>
     <string name="text_b62ac3dfb606c00b" formatted="false">"תקלה במסך הפרטיות"</string>
     <string name="text_598a2747dbd21dd5" formatted="false">"מסך הפרטיות לא זמין כרגע"</string>
     <string name="text_4d59be3c75189032" formatted="false">"פג תוקף מצב מסך הפרטיות, ממתין לאישור מהמחשב"</string>

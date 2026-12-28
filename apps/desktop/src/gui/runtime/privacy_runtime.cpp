@@ -108,13 +108,8 @@ void GuiRuntime::QueuePrivacyCommand(const std::string& remote_id,
 }
 
 void GuiRuntime::SyncPrivacyScreenSettings() {
-  const int language = localization::detail::ClampLanguageIndex(
-      static_cast<int>(config_center_->GetLanguage()));
   const auto mode = config_center_->GetPrivacyScreenMode();
-  privacy_.SetText({localization::privacy_screen_unlock_hint[language],
-                    localization::privacy_screen_locked_hint[language],
-                    config_center_->IsPrivacyLocalUnlockAllowed(),
-                    mode == PrivacyScreenMode::black,
+  privacy_.SetText({mode == PrivacyScreenMode::black,
                     mode == PrivacyScreenMode::display_off});
 }
 
@@ -139,13 +134,7 @@ void GuiRuntime::HandlePrivacy() {
         privacy_.Enable(command.block_local_input);
     } else if (command.flag == PrivacyCommandFlag::lock) {
       if (privacy_sessions_.CanEnable()) {
-        if (config_center_->SetPrivacyLocalUnlock(false) == 0) {
-          privacy_settings_changed_ = true;
-          SyncPrivacyScreenSettings();
-          privacy_.Enable(true, true);
-        } else {
-          privacy_.RejectCommand("Could not save the local privacy unlock setting; try again");
-        }
+        privacy_.Enable(true, true);
       }
     } else if (command.flag == PrivacyCommandFlag::disable) {
       privacy_.Disable();

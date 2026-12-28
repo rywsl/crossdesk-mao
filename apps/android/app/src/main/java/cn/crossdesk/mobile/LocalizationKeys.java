@@ -256,7 +256,6 @@ final class LocalizationKeys {
         IDS.put("翻转滚轮方向", R.string.text_2e567e3045bf92aa);
         IDS.put("互换 Ctrl 与 Cmd", R.string.text_7d1a4301da31092e);
         IDS.put("拖动虚拟鼠标", R.string.text_537f1d58c460e682);
-        IDS.put("被控端已通过组合键解除隐私屏。点击“锁定”将重新开启隐私屏，并禁止本机使用组合键解锁。", R.string.text_62c199f37bf95869);
         IDS.put("被控端版本过低，请升级到最新版本。", R.string.text_a569ce729c1d6e19);
         IDS.put("被控端编码器", R.string.text_d814476826827b78);
         IDS.put("要发送到远端的文本", R.string.text_488402883e27f6f0);
@@ -324,7 +323,6 @@ final class LocalizationKeys {
         IDS.put("当前屏幕未受保护，被控电脑前的人可能看到你的操作。", R.string.text_11a35e83a67480ee);
         IDS.put("暂时无法确认隐私保护，被控电脑前的人可能看到你的操作。", R.string.text_934c8d0236b295ed);
         IDS.put("隐私屏已开启", R.string.text_bbef0eac0c04f214);
-        IDS.put("隐私屏已被解锁", R.string.text_0c7535f7c5e43b6f);
         IDS.put("隐私屏异常", R.string.text_b62ac3dfb606c00b);
         IDS.put("隐私屏暂不可用", R.string.text_598a2747dbd21dd5);
         IDS.put("隐私屏状态已过期，等待电脑确认", R.string.text_4d59be3c75189032);

@@ -9,7 +9,6 @@ struct RemotePrivacyStatus: Decodable {
     let remotePaused: Bool
     let revision: UInt32
     let reason: String
-    let localUnlockRevision: UInt32?
     let lockScreenSupported: Bool?
 }
 
@@ -19,7 +18,6 @@ struct RemotePrivacyScreen {
         userDesktop || (snapshot?.supported == true && snapshot?.lockScreenSupported == true)
     }
     private(set) var snapshot: RemotePrivacyStatus?
-    var unlockNotice = false
     private(set) var pending = false
     private(set) var requestID: UInt32 = 0
     private var requestRevision: UInt32 = 0
@@ -90,17 +88,12 @@ struct RemotePrivacyScreen {
               !s.reason.contains("\0"),
               s.state != 3 || (s.supported && s.overlayActive && !s.remotePaused) else { return }
         if let previous = snapshot, Int32(bitPattern: s.revision &- previous.revision) < 0 { return }
-        let locallyUnlocked = snapshot.map {
-            Int32(bitPattern: (s.localUnlockRevision ?? 0) &- ($0.localUnlockRevision ?? 0)) > 0
-        } ?? false
-        if locallyUnlocked { unlockNotice = true }
-        if s.state == 3 { unlockNotice = false }
         // A temporary unsupported status can share the revision of a later failure.
         if snapshot?.revision != s.revision { sawFailureAtRevision = false }
         if s.state == 5 {
             if !sawFailureAtRevision { lastHostFailure = s.reason }
             sawFailureAtRevision = true
-        } else if locallyUnlocked || s.state == 2 || s.state == 3 {
+        } else if s.state == 2 || s.state == 3 {
             lastHostFailure = nil
         }
         snapshot = s; receivedAt = now; failure = ""

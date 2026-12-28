@@ -250,7 +250,6 @@
     <string name="text_2e567e3045bf92aa" formatted="false">"Inverser le défilement"</string>
     <string name="text_7d1a4301da31092e" formatted="false">"Inverser Ctrl et Cmd"</string>
     <string name="text_537f1d58c460e682" formatted="false">"Déplacer la souris virtuelle"</string>
-    <string name="text_62c199f37bf95869" formatted="false">"L\'écran de confidentialité à distance a été déverrouillé à l\'aide du raccourci local. Verrouillez-le à nouveau pour restaurer la confidentialité et désactiver le déverrouillage des raccourcis locaux."</string>
     <string name="text_a569ce729c1d6e19" formatted="false">"La version contrôlée est trop basse, veuillez mettre à niveau vers la dernière version."</string>
     <string name="text_d814476826827b78" formatted="false">"Encodeur déporté"</string>
     <string name="text_488402883e27f6f0" formatted="false">"Texte à envoyer à l\'extrémité distante"</string>
@@ -318,7 +317,6 @@
     <string name="text_11a35e83a67480ee" formatted="false">"L’écran n’est pas protégé. Les personnes devant l’ordinateur distant peuvent voir vos actions."</string>
     <string name="text_934c8d0236b295ed" formatted="false">"La protection de l’écran n’est pas confirmée. Les personnes devant l’ordinateur distant pourraient voir vos actions."</string>
     <string name="text_bbef0eac0c04f214" formatted="false">"Confidentialité active"</string>
-    <string name="text_0c7535f7c5e43b6f" formatted="false">"Écran de confidentialité déverrouillé"</string>
     <string name="text_b62ac3dfb606c00b" formatted="false">"Anomalie de l\'écran de confidentialité"</string>
     <string name="text_598a2747dbd21dd5" formatted="false">"L\'écran de confidentialité est temporairement indisponible"</string>
     <string name="text_4d59be3c75189032" formatted="false">"L\'état de l\'écran de confidentialité a expiré, en attente de confirmation par l\'ordinateur"</string>

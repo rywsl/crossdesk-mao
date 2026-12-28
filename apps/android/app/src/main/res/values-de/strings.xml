@@ -250,7 +250,6 @@
     <string name="text_2e567e3045bf92aa" formatted="false">"Scrollrichtung umkehren"</string>
     <string name="text_7d1a4301da31092e" formatted="false">"Ctrl und Cmd tauschen"</string>
     <string name="text_537f1d58c460e682" formatted="false">"Virtuelle Maus verschieben"</string>
-    <string name="text_62c199f37bf95869" formatted="false">"Der Remote-Datenschutzbildschirm wurde über die lokale Verknüpfung entsperrt. Sperren Sie es erneut, um die Privatsphäre wiederherzustellen und das Entsperren lokaler Verknüpfungen zu deaktivieren."</string>
     <string name="text_a569ce729c1d6e19" formatted="false">"Die kontrollierte Version ist zu niedrig, bitte aktualisieren Sie auf die neueste Version."</string>
     <string name="text_d814476826827b78" formatted="false">"Remote-Encoder"</string>
     <string name="text_488402883e27f6f0" formatted="false">"Text, der an die Gegenstelle gesendet werden soll"</string>
@@ -318,7 +317,6 @@
     <string name="text_11a35e83a67480ee" formatted="false">"Der Bildschirm ist ungeschützt. Personen am entfernten Computer können Ihre Aktivitäten möglicherweise sehen."</string>
     <string name="text_934c8d0236b295ed" formatted="false">"Der Sichtschutz ist unbestätigt. Personen am entfernten Computer können Ihre Aktivitäten möglicherweise sehen."</string>
     <string name="text_bbef0eac0c04f214" formatted="false">"Sichtschutz an"</string>
-    <string name="text_0c7535f7c5e43b6f" formatted="false">"Datenschutzbildschirm entsperrt"</string>
     <string name="text_b62ac3dfb606c00b" formatted="false">"Anomalie des Sichtschutzbildschirms"</string>
     <string name="text_598a2747dbd21dd5" formatted="false">"Der Datenschutzbildschirm ist vorübergehend nicht verfügbar"</string>
     <string name="text_4d59be3c75189032" formatted="false">"Der Status des Datenschutzbildschirms ist abgelaufen und wartet auf Computerbestätigung"</string>

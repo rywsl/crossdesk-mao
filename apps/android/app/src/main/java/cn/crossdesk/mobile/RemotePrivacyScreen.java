@@ -7,8 +7,6 @@ final class RemotePrivacyScreen {
     private boolean userDesktop = true, lockScreenSupported;
     boolean desktopAvailable() { return userDesktop || lockScreenSupported; }
     boolean received, supported, inputBlockSupported, overlay, inputBlocked, remotePaused, pending;
-    boolean unlockNotice;
-    long localUnlockRevision;
     int state;
     long revision, requestRevision, requestId, receivedAt, requestedAt;
     String reason = "", failure = "";
@@ -33,20 +31,14 @@ final class RemotePrivacyScreen {
             if (next == 3 && (!support || !cover || paused)) return;
             boolean blockSupport = value.getBoolean("input_block_supported"), blocked = value.getBoolean("input_blocked");
             String detail = value.getString("reason");
-            long unlock = value.has("local_unlock_revision") ? value.getLong("local_unlock_revision") : 0;
-            if (unlock < 0 || unlock > 0xffffffffL) return;
-            boolean locallyUnlocked = received && (int)(unlock - localUnlockRevision) > 0;
-            if (locallyUnlocked) unlockNotice = true;
-            if (next == 3) unlockNotice = false;
             // The host can temporarily report unsupported without changing the revision.
             if (rev != revision) sawFailureAtRevision = false;
             if (next == 5) {
                 if (!sawFailureAtRevision) lastHostFailure = detail;
                 sawFailureAtRevision = true;
-            } else if (locallyUnlocked || next == 2 || next == 3) {
+            } else if (next == 2 || next == 3) {
                 lastHostFailure = null;
             }
-            localUnlockRevision = unlock;
             state = next; revision = rev; supported = support; overlay = cover; remotePaused = paused;
             lockScreenSupported = support && Boolean.TRUE.equals(value.opt("lock_screen_supported"));
             inputBlockSupported = blockSupport; inputBlocked = blocked; reason = detail;

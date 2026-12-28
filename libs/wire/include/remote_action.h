@@ -303,8 +303,6 @@ struct PrivacyStatus {
   bool remote_paused;
   uint32_t revision;
   char reason[256];
-  // Monotonic event counter retained across status heartbeats and recovery.
-  uint32_t local_unlock_revision;
   bool physical_displays_off;
   bool lock_screen_supported;
 };

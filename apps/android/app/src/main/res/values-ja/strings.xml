@@ -250,7 +250,6 @@
     <string name="text_2e567e3045bf92aa" formatted="false">"スクロール方向を反転"</string>
     <string name="text_7d1a4301da31092e" formatted="false">"Ctrl と Cmd を入れ替える"</string>
     <string name="text_537f1d58c460e682" formatted="false">"仮想マウスをドラッグ"</string>
-    <string name="text_62c199f37bf95869" formatted="false">"ローカル ショートカットを使用してリモート プライバシー画面のロックが解除されました。再度ロックするとプライバシーが回復され、ローカル ショートカットのロック解除が無効になります。"</string>
     <string name="text_a569ce729c1d6e19" formatted="false">"管理されているバージョンが低すぎるため、最新バージョンにアップグレードしてください。"</string>
     <string name="text_d814476826827b78" formatted="false">"リモートエンコーダー"</string>
     <string name="text_488402883e27f6f0" formatted="false">"相手側に送信するテキスト"</string>
@@ -318,7 +317,6 @@
     <string name="text_11a35e83a67480ee" formatted="false">"画面は保護されていません。接続先のコンピューターの前にいる人に操作内容が見える可能性があります。"</string>
     <string name="text_934c8d0236b295ed" formatted="false">"プライバシー保護を確認できません。接続先のコンピューターの前にいる人に操作内容が見える可能性があります。"</string>
     <string name="text_bbef0eac0c04f214" formatted="false">"プライバシー画面：オン"</string>
-    <string name="text_0c7535f7c5e43b6f" formatted="false">"プライバシー画面のロックが解除されました"</string>
     <string name="text_b62ac3dfb606c00b" formatted="false">"プライバシー画面異常"</string>
     <string name="text_598a2747dbd21dd5" formatted="false">"プライバシー画面が一時的に利用できなくなります"</string>
     <string name="text_4d59be3c75189032" formatted="false">"プライバシー画面のステータスが期限切れになり、コンピュータの確認を待っています"</string>

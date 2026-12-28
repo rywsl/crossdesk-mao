@@ -250,7 +250,6 @@
     <string name="text_2e567e3045bf92aa" formatted="false">"Đảo chiều cuộn"</string>
     <string name="text_7d1a4301da31092e" formatted="false">"Hoán đổi Ctrl và Cmd"</string>
     <string name="text_537f1d58c460e682" formatted="false">"Kéo chuột ảo"</string>
-    <string name="text_62c199f37bf95869" formatted="false">"Màn hình riêng tư trên thiết bị từ xa đã được mở khóa bằng phím tắt trên thiết bị đó. Bấm “Khóa” để bật lại màn hình riêng tư và tắt tính năng mở khóa bằng phím tắt trên thiết bị đó."</string>
     <string name="text_a569ce729c1d6e19" formatted="false">"Phiên bản ứng dụng trên thiết bị được điều khiển quá cũ, hãy cập nhật lên phiên bản mới nhất."</string>
     <string name="text_d814476826827b78" formatted="false">"Bộ mã hóa từ xa"</string>
     <string name="text_488402883e27f6f0" formatted="false">"Văn bản gửi đến thiết bị từ xa"</string>
@@ -318,7 +317,6 @@
     <string name="text_11a35e83a67480ee" formatted="false">"Màn hình hiện không được bảo vệ. Người ở trước máy tính từ xa có thể thấy thao tác của bạn."</string>
     <string name="text_934c8d0236b295ed" formatted="false">"Chưa xác nhận được trạng thái bảo vệ quyền riêng tư. Người ở trước máy tính từ xa có thể thấy thao tác của bạn."</string>
     <string name="text_bbef0eac0c04f214" formatted="false">"Đã bật màn hình riêng tư"</string>
-    <string name="text_0c7535f7c5e43b6f" formatted="false">"Đã mở khóa màn hình riêng tư"</string>
     <string name="text_b62ac3dfb606c00b" formatted="false">"Lỗi màn hình riêng tư"</string>
     <string name="text_598a2747dbd21dd5" formatted="false">"Màn hình riêng tư tạm thời không khả dụng"</string>
     <string name="text_4d59be3c75189032" formatted="false">"Trạng thái màn hình riêng tư đã hết hiệu lực, đang chờ máy tính xác nhận"</string>
