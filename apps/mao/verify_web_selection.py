@@ -58,7 +58,7 @@ def main():
         revoked = receive(host)
         assert revoked["ok"]
         assert host.wait(timeout=5) == 0
-        print("PASS Web selection pending, F10 arm, retry and revoke")
+        print("PASS display inventory, read-only preview and revoke")
     finally:
         if host.poll() is None:
             host.kill()

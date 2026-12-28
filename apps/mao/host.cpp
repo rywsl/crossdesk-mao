@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#include "application_provider.h"
+#if defined(_WIN32) && defined(MAO_TEST_WINDOW)
 #include "window.h"
 #include "consent.h"
-#include "application_provider.h"
+#endif
 #if defined(_WIN32) && !defined(MAO_TEST_WINDOW)
 #include "display_desktop.h"
 #endif
