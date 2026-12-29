@@ -286,7 +286,11 @@ void WindowsDesktop::RefreshDisplays() {
   if (next_index != previous_index && mouse_ &&
       mouse_->ReleasePressedButtons() != kAllMouseButtons)
     LOG_WARN("MAO: failed to release pointer buttons during display topology refresh");
-  if (next_index >= 0 && next_index != previous_index) {
+  // Display inventory and authorization are intentionally usable before the
+  // capture backend is running.  A stopped backend has no committed output
+  // mapping yet, so asking it to switch here can return DISPLAY_UNAVAILABLE
+  // even though the display is valid and can be selected once capture starts.
+  if (running_ && next_index >= 0 && next_index != previous_index) {
     if (capturer_->SwitchTo(next_index) != 0) next_index = -1;
   }
   display_index_ = next_index;
@@ -307,7 +311,12 @@ bool WindowsDesktop::Select(const std::string& key) {
   if (display_index_ != index && mouse_ &&
       mouse_->ReleasePressedButtons() != kAllMouseButtons)
     throw std::runtime_error("UI_AUTOMATION_UNAVAILABLE");
-  if (capturer_->SwitchTo(index) != 0) throw std::runtime_error("DISPLAY_UNAVAILABLE");
+  // Selecting a display is a control-plane operation.  Keep it independent
+  // from DXGI/WGC output ownership and apply the backend switch when the first
+  // frame is requested.  This is required for MAO's lazy-start authorization
+  // flow, where a surface is selected before any capture output exists.
+  if (running_ && capturer_->SwitchTo(index) != 0)
+    throw std::runtime_error("DISPLAY_UNAVAILABLE");
   display_index_ = index;
   {
     std::lock_guard lock(mutex_);
@@ -323,7 +332,7 @@ void WindowsDesktop::RestoreDisplay(int index) {
   if (display_index_ != index && mouse_ &&
       mouse_->ReleasePressedButtons() != kAllMouseButtons)
     throw std::runtime_error("UI_AUTOMATION_UNAVAILABLE");
-  if (index >= 0) {
+  if (running_ && index >= 0) {
     if (capturer_->SwitchTo(index) != 0)
       throw std::runtime_error("DISPLAY_UNAVAILABLE");
   }
@@ -368,6 +377,22 @@ Json WindowsDesktop::Capture() {
   if (!running_) {
     if (capturer_->Start(true) != 0) throw std::runtime_error("SCREEN_CAPTURE_PERMISSION_REQUIRED");
     running_ = true;
+    // Start() uses the backend's previous monitor, which is normally slot 0
+    // for a newly created Host.  Apply the deferred control-plane selection
+    // only after the backend owns an output, then discard any frame emitted
+    // during that short transition so the caller never receives another
+    // display's pixels.
+    if (display_index_ >= 0 && capturer_->SwitchTo(display_index_) != 0) {
+      capturer_->Stop();
+      running_ = false;
+      throw std::runtime_error("DISPLAY_UNAVAILABLE");
+    }
+    {
+      std::lock_guard reset_lock(mutex_);
+      frame_.clear();
+      frame_width_ = 0;
+      frame_height_ = 0;
+    }
   }
   std::unique_lock lock(mutex_);
   if (!frame_ready_.wait_for(lock, std::chrono::seconds(3), [&] { return !frame_.empty(); }))
@@ -380,6 +405,7 @@ Json WindowsDesktop::Capture() {
 
 Json WindowsDesktop::Preview(const std::string& key) {
   const int previous = display_index_;
+  const bool was_running = running_;
   const auto found = std::find_if(displays_.begin(), displays_.end(),
                                   [&](const auto& item) { return item.key == key; });
   if (found == displays_.end()) throw std::runtime_error("DISPLAY_NOT_FOUND");
@@ -407,6 +433,18 @@ Json WindowsDesktop::Preview(const std::string& key) {
       std::this_thread::sleep_for(std::chrono::milliseconds(50));
     }
     RestoreDisplay(previous);
+    // Preview is read-only and must not retain a DXGI duplication after the
+    // request completes. A freshly created Host has no selected surface and
+    // Capture() starts the backend only for this preview, so stop that
+    // temporary capture before returning to the inventory state.
+    if (!was_running && running_) {
+      capturer_->Stop();
+      running_ = false;
+      std::lock_guard lock(mutex_);
+      frame_.clear();
+      frame_width_ = 0;
+      frame_height_ = 0;
+    }
     return result;
   } catch (...) {
     try {
@@ -414,6 +452,14 @@ Json WindowsDesktop::Preview(const std::string& key) {
     } catch (...) {
       // Preserve the capture failure. The parent will observe the next
       // operation as unavailable if the previous target cannot be restored.
+    }
+    if (!was_running && running_) {
+      capturer_->Stop();
+      running_ = false;
+      std::lock_guard lock(mutex_);
+      frame_.clear();
+      frame_width_ = 0;
+      frame_height_ = 0;
     }
     throw;
   }
