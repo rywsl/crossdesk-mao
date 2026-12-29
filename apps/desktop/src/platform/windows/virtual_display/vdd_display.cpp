@@ -521,7 +521,13 @@ bool ReadWindowsDisplayConfig(UINT32 flags, std::vector<DISPLAYCONFIG_PATH_INFO>
 
 bool IsVddDisplayTarget(const DISPLAYCONFIG_PATH_TARGET_INFO& target);
 
-using PhysicalTopologySnapshot = std::unordered_map<std::string, bool>;
+struct PhysicalTopologyEntry {
+  bool active = false;
+  DISPLAYCONFIG_RATIONAL refresh_rate{};
+  DISPLAYCONFIG_SCANLINE_ORDERING scan_line_ordering = DISPLAYCONFIG_SCANLINE_ORDERING_UNSPECIFIED;
+};
+
+using PhysicalTopologySnapshot = std::unordered_map<std::string, PhysicalTopologyEntry>;
 
 std::string TopologyTargetKey(const DISPLAYCONFIG_PATH_TARGET_INFO& target) {
   return std::to_string(target.adapterId.HighPart) + ":" +
@@ -535,9 +541,22 @@ PhysicalTopologySnapshot CapturePhysicalTopology() {
   if (!ReadWindowsDisplayConfig(QDC_ALL_PATHS | QDC_VIRTUAL_MODE_AWARE, paths, modes))
     return snapshot;
   for (const auto& path : paths) {
-    if (!IsVddDisplayTarget(path.targetInfo))
-      snapshot.emplace(TopologyTargetKey(path.targetInfo),
-                       (path.flags & DISPLAYCONFIG_PATH_ACTIVE) != 0);
+    if (!IsVddDisplayTarget(path.targetInfo)) {
+      PhysicalTopologyEntry entry{
+          (path.flags & DISPLAYCONFIG_PATH_ACTIVE) != 0, path.targetInfo.refreshRate,
+          path.targetInfo.scanLineOrdering};
+      DISPLAYCONFIG_SOURCE_DEVICE_NAME source{};
+      source.header = {DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, sizeof(source),
+                       path.sourceInfo.adapterId, path.sourceInfo.id};
+      DEVMODEW mode{};
+      mode.dmSize = sizeof(mode);
+      if (DisplayConfigGetDeviceInfo(&source.header) == ERROR_SUCCESS &&
+          EnumDisplaySettingsExW(source.viewGdiDeviceName, ENUM_CURRENT_SETTINGS, &mode, 0) &&
+          mode.dmDisplayFrequency > 1) {
+        entry.refresh_rate = {mode.dmDisplayFrequency, 1};
+      }
+      snapshot.emplace(TopologyTargetKey(path.targetInfo), entry);
+    }
   }
   return snapshot;
 }
@@ -626,8 +645,17 @@ bool TryActivateIndependentVddPath(const std::wstring& instance,
       // connector that appeared during provisioning is left at its current
       // Windows state and will still enter MAO's exclusion table as new.
       if (found != physical_topology.end()) {
-        if (found->second) path.flags |= DISPLAYCONFIG_PATH_ACTIVE;
+        if (found->second.active) path.flags |= DISPLAYCONFIG_PATH_ACTIVE;
         else path.flags &= ~DISPLAYCONFIG_PATH_ACTIVE;
+        // QDC_ONLY_ACTIVE_PATHS can expose a physical target with a
+        // driver-selected fallback refresh after the VDD arrives. Replay the
+        // pre-create physical timing so adding a virtual display cannot
+        // silently lower the users monitor refresh rate.
+        if (found->second.refresh_rate.Numerator != 0 &&
+            found->second.refresh_rate.Denominator != 0) {
+          path.targetInfo.refreshRate = found->second.refresh_rate;
+          path.targetInfo.scanLineOrdering = found->second.scan_line_ordering;
+        }
       }
       // The active path query can carry a target mode for a path whose source
       // mode is intentionally absent. SetDisplayConfig rejects a target-only
@@ -709,7 +737,7 @@ bool TryActivateIndependentVddPath(const std::wstring& instance,
     verified_physical.emplace(TopologyTargetKey(path.targetInfo), true);
   }
   for (const auto& [key, active] : physical_topology) {
-    if (active != (verified_physical.find(key) != verified_physical.end())) {
+    if (active.active != (verified_physical.find(key) != verified_physical.end())) {
       SetError(error, "vdd_physical_topology_verify_failed");
       return false;
     }
