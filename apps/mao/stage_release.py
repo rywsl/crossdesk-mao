@@ -170,12 +170,15 @@ def dependency_receipt(binary, platform_name):
         # receipt strict while allowing only Windows system libraries that are
         # expected from DXGI, UI Automation, input, and the static runtime.
         require(imports and all(re.fullmatch(
-            r"(?:api-ms-win-[a-z0-9-]+|ADVAPI32|BCRYPT|CFGMGR32|CRYPT32|D3D11|D3DCOMPILER_47|"
-            r"DXGI|GDI32|KERNEL32|OLE32|OLEACC|OLEAUT32|POWRPROF|SETUPAPI|SHELL32|USER32|"
-            r"WTSAPI32|WS2_32|NTDLL|USERENV)\.dll",
+            r"(?:api-ms-win-[a-z0-9-]+|ADVAPI32|BCRYPT|CFGMGR32|CRYPT32|D3D11|D3D12|"
+            r"D3DCOMPILER_47|DIRECTML|DXCORE|DXGI|GDI32|KERNEL32|OLE32|OLEACC|OLEAUT32|"
+            r"POWRPROF|SETUPAPI|SHELL32|USER32|WTSAPI32|WS2_32|NTDLL|USERENV)\.dll",
             name, re.I) for name in imports), "Unexpected runtime dependency")
+        # DirectML is a Windows system provider used by the GPU-first bundle.
+        # ORT and the model remain statically linked. Reject only external
+        # runtime bundles that would add another deployment boundary.
         require(not any(token in name.lower() for name in imports for token in
-                        ("onnxruntime", "microsoft.ml", "cuda", "directml", "coreml")),
+                        ("onnxruntime", "microsoft.ml", "cuda", "coreml")),
                 "External ONNX Runtime/provider dependency is forbidden for a single DLL")
         return imports
     tool = shutil.which("otool" if platform_name == "darwin" else "ldd")
