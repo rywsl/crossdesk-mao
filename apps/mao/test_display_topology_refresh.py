@@ -17,6 +17,20 @@ class DisplayTopologyRefreshTest(unittest.TestCase):
         self.assertIn("virtual_display_backend_refresh_failed", create)
         self.assertIn("item.kind == \"virtual\"", create)
 
+    def test_vdd_destroy_releases_owned_device_and_waits_for_topology_removal(self):
+        display = (ROOT / "apps/mao/display_desktop.cpp").read_text(encoding="utf8")
+        destroy = display[display.index("bool WindowsDesktop::DestroyVirtualDisplay") :]
+        self.assertIn("virtual_display_.Release(error)", destroy)
+        self.assertIn("capturer_->RefreshDisplayTopology()", destroy)
+        self.assertIn("virtual_display_not_removed", destroy)
+        self.assertIn('item.kind == "virtual"', destroy)
+
+    def test_virtual_display_key_is_stable_across_host_enumeration_order(self):
+        display = (ROOT / "apps/mao/display_desktop.cpp").read_text(encoding="utf8")
+        key = display[display.index("std::string WindowsDesktop::DisplayKey") : display.index("std::string WindowsDesktop::Base64")]
+        self.assertIn('value << "session\\n" << session_key << \'\\n\' << display.name;', key)
+        self.assertNotIn('<< index;', key)
+
     def test_windows_backend_refresh_restarts_and_republishes_all_displays(self):
         backend = (
             ROOT

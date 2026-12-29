@@ -145,6 +145,19 @@ struct Core {
                    {"windowTargets", false}, {"displayRevision", desktop_->revision()},
                    {"displays", Inventory(*desktop_)}});
     }
+    if (op == "destroy_virtual_display") {
+      EnsureDesktop();
+      Require(request.contains("displayKey") && request.at("displayKey").is_string(),
+              "display_key_required");
+      if (request.contains("displayRevision"))
+        Require(request.at("displayRevision") == desktop_->revision(), "display_revision_stale");
+      std::string error;
+      const bool destroyed = desktop_->DestroyVirtualDisplay(request.at("displayKey").get<std::string>(), &error);
+      if (!destroyed) throw std::runtime_error(error.empty() ? "virtual_display_release_failed" : error);
+      return Base({{"mode", "display_inventory"}, {"targetScope", "display"},
+                   {"windowTargets", false}, {"displayRevision", desktop_->revision()},
+                   {"displays", Inventory(*desktop_)}});
+    }
     if (op == "preview_display") {
       EnsureDesktop();
       Require(request.contains("displayKey") && request.at("displayKey").is_string(),

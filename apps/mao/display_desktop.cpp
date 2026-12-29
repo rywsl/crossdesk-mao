@@ -69,10 +69,10 @@ std::string WindowsDesktop::DisplayKey(const DisplayInfo& display, std::size_t i
   std::ostringstream value;
   if (virtual_display || display.name.empty()) {
     // Virtual outputs often have no durable device identity. Scope the key to
-    // this host session so a later topology cannot accidentally inherit the
-    // capability. The index only disambiguates duplicate virtual outputs in
-    // the same session.
-    value << "session\n" << session_key << '\n' << display.name << '\n' << index;
+    // this host session and the backend display name so separate Host
+    // instances agree on the same opaque key even when enumeration order
+    // differs. Duplicate names are disambiguated in RebuildDisplays below.
+    value << "session\n" << session_key << '\n' << display.name;
   } else {
     // The backend's device name is the only stable identity available through
     // DisplayInfo. Geometry, primary state and enumeration order are topology
@@ -161,6 +161,11 @@ void WindowsDesktop::RebuildDisplays() {
     const auto& display = native_displays_[index];
     DisplayDescriptor descriptor;
     descriptor.key = DisplayKey(display, index, session_key_);
+    if (std::any_of(displays_.begin(), displays_.end(), [&](const auto& item) {
+          return item.key == descriptor.key;
+        })) {
+      descriptor.key += "-" + Hex(index);
+    }
     descriptor.label = SafeLabel(display.name);
     descriptor.kind = IsVirtualDisplay(display) ? "virtual" : "physical";
     descriptor.primary = display.is_primary;
@@ -460,6 +465,59 @@ bool WindowsDesktop::CreateVirtualDisplay(int width, int height, std::string* er
   if (error) *error = backend_refreshed ? "virtual_display_not_visible"
                                        : "virtual_display_backend_refresh_failed";
   LOG_WARN("MAO VDD: virtual display was not visible after bounded topology refresh");
+  return false;
+}
+
+bool WindowsDesktop::DestroyVirtualDisplay(const std::string& key, std::string* error) {
+  if (error) error->clear();
+  RefreshDisplays();
+  const auto found = std::find_if(displays_.begin(), displays_.end(),
+                                  [&](const auto& item) { return item.key == key; });
+  if (found == displays_.end()) {
+    if (error) *error = "DISPLAY_NOT_FOUND";
+    return false;
+  }
+  if (found->kind != "virtual") {
+    if (error) *error = "VIRTUAL_DISPLAY_REQUIRED";
+    return false;
+  }
+  if (!virtual_display_.active()) {
+    if (error) *error = "VIRTUAL_DISPLAY_NOT_OWNED";
+    return false;
+  }
+  // Fence capture and input before ejecting the software monitor. This keeps
+  // a stale selected index from being reused while Windows removes the path.
+  Release();
+  display_index_ = -1;
+  {
+    std::lock_guard lock(mutex_);
+    frame_.clear();
+    frame_width_ = 0;
+    frame_height_ = 0;
+  }
+  frame_ready_.notify_all();
+  SetCaptureFrameRate(5);
+  virtual_display_.Release();
+  if (virtual_display_.NeedsRelease()) {
+    if (error && error->empty()) *error = "VIRTUAL_DISPLAY_RELEASE_FAILED";
+    return false;
+  }
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+  for (;;) {
+    if (capturer_->RefreshDisplayTopology() == 0) {
+      RefreshDisplays();
+      const auto still_present = std::any_of(displays_.begin(), displays_.end(),
+                                             [](const auto& item) { return item.kind == "virtual"; });
+      if (!still_present) {
+        SetCaptureFrameRate(kDesktopWatchFrameRate);
+        return true;
+      }
+    }
+    if (std::chrono::steady_clock::now() >= deadline) break;
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+  }
+  if (error) *error = "virtual_display_not_removed";
+  LOG_WARN("MAO VDD: virtual display was not removed after bounded topology refresh");
   return false;
 }
 

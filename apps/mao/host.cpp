@@ -376,6 +376,19 @@ static int RunDisplayHost() {
               reply = {{"mode", "display_inventory"}, {"targetScope", "display"},
                        {"windowTargets", false}, {"displayRevision", desktop.revision()},
                        {"displays", DisplayInventory(desktop)}};
+            } else if (op == "destroy_virtual_display") {
+              Require(msg.contains("displayKey") && msg.at("displayKey").is_string(),
+                      "display_key_required");
+              Require(!msg.contains("displayRevision") ||
+                          msg.at("displayRevision") == desktop.revision(),
+                      "display_revision_stale");
+              std::string error;
+              const bool destroyed = desktop.DestroyVirtualDisplay(msg.at("displayKey").get<std::string>(), &error);
+              if (!destroyed) throw std::runtime_error(error.empty() ? "virtual_display_release_failed" : error);
+              selected = false;
+              reply = {{"mode", "display_inventory"}, {"targetScope", "display"},
+                       {"windowTargets", false}, {"displayRevision", desktop.revision()},
+                       {"displays", DisplayInventory(desktop)}};
             } else if (op == "preview_display") {
               desktop.RefreshDisplays();
               if (!desktop.HasSelection()) selected = false;

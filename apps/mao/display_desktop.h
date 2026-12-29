@@ -58,6 +58,10 @@ class WindowsDesktop {
   // Create one session-owned CrossDesk virtual display and refresh topology.
   // The provisioner releases it when this Host exits.
   bool CreateVirtualDisplay(int width, int height, std::string* error);
+  // Destroy the session-owned virtual display identified by |key| and refresh
+  // topology. Physical displays and virtual displays owned by another session
+  // are rejected without changing the desktop layout.
+  bool DestroyVirtualDisplay(const std::string& key, std::string* error);
   // Change capture cadence without changing the selected display.
   void SetCaptureFrameRate(int fps);
   // Human Web takeover uses the browser's synthetic pointer. Release the
