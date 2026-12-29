@@ -136,6 +136,7 @@ def require_static_runtime(platform_name, arch):
         "sha256": normalize_digest(os.environ["MCU_ORT_SHA256"]),
         "modelSha256": normalize_digest(os.environ["MCU_MODEL_SHA256"]),
         "providers": os.environ.get("MCU_ORT_PROVIDERS", "CPUExecutionProvider").split(","),
+        "providerLibraries": [item for item in os.environ.get("MCU_ORT_PROVIDER_LIBS", "").replace(",", ";").split(";") if item],
     }
 
 
@@ -334,6 +335,7 @@ def main():
                 "ortSha256": "sha256:" + normalize_digest(str(mcu_runtime["sha256"])),
                 "modelSha256": "sha256:" + normalize_digest(str(mcu_runtime["modelSha256"])),
                 "providers": mcu_runtime["providers"],
+                "providerLibraries": mcu_runtime.get("providerLibraries", []),
             }
         (stage / "manifest.unsigned.json").write_bytes(
             json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode())

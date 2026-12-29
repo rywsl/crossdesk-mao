@@ -118,6 +118,12 @@ def verify_manifest(manifest_path: Path, platform: str, arch: str) -> dict[str, 
     providers = manifest.get("providers")
     if not isinstance(providers, list) or not providers or not all(isinstance(item, str) for item in providers):
         fail("MCU runtime manifest must declare at least one provider")
+    provider_libraries = manifest.get("providerLibraries", [])
+    if not isinstance(provider_libraries, list) or not all(
+        isinstance(item, str) and item and ";" not in item and "," not in item
+        for item in provider_libraries
+    ):
+        fail("MCU runtime providerLibraries must be a list of system link names")
     manifest["linkLibrary"] = str(Path(static_library).as_posix())
     manifest["librarySha256"] = sha256_file(library_path)
     return manifest
@@ -152,6 +158,7 @@ def write_github_env(path: Path, root: Path, manifest_path: Path, manifest: dict
         "MCU_ORT_SHA256": normalize_digest(str(manifest["sha256"])),
         "MCU_MODEL_SHA256": normalize_digest(str(manifest["modelSha256"])),
         "MCU_ORT_PROVIDERS": ",".join(str(item) for item in manifest["providers"]),
+        "MCU_ORT_PROVIDER_LIBS": ";".join(str(item) for item in manifest.get("providerLibraries", [])),
         "MAO_COMPUTER_USE_RUNTIME_REQUIRE_MCU": "1",
     }
     with path.open("a", encoding="utf8", newline="\n") as output:

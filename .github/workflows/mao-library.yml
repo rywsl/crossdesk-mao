@@ -205,7 +205,8 @@ jobs:
           manifest = json.loads(path.read_text())
           mcu = json.loads(pathlib.Path('build/mao/mcu-runtime.json').read_text())
           manifest['mcu'] = {'version': mcu['version'], 'ortSha256': 'sha256:' + mcu['sha256'],
-                             'modelSha256': 'sha256:' + mcu['modelSha256'], 'providers': mcu['providers']}
+                             'modelSha256': 'sha256:' + mcu['modelSha256'], 'providers': mcu['providers'],
+                             'providerLibraries': mcu.get('providerLibraries', [])}
           path.write_text(json.dumps(manifest, sort_keys=True, separators=(',', ':')) + '\n')
           PY
           (cd "$OUT" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS 2>/dev/null || find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 shasum -a 256 > SHA256SUMS)

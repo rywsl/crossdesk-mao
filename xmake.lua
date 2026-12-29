@@ -176,6 +176,7 @@ end
 
 if has_config("CROSSDESK_BUILD_MAO") then
     local mcu_runtime_static_lib = os.getenv("MCU_RUNTIME_STATIC_LIB")
+    local mcu_provider_libs = os.getenv("MCU_ORT_PROVIDER_LIBS")
     target("mao-crossdesk-library")
         set_kind("shared")
         set_basename("mao-computer-use-runtime")
@@ -183,6 +184,13 @@ if has_config("CROSSDESK_BUILD_MAO") then
         if mcu_runtime_static_lib and #mcu_runtime_static_lib > 0 then
             if not os.isfile(mcu_runtime_static_lib) then
                 raise("MCU_RUNTIME_STATIC_LIB does not exist: " .. mcu_runtime_static_lib)
+            end
+            if mcu_provider_libs and #mcu_provider_libs > 0 then
+                local links = {}
+                for name in mcu_provider_libs:gmatch("[^;,]+") do
+                    table.insert(links, name)
+                end
+                if #links > 0 then add_syslinks(table.unpack(links)) end
             end
             add_defines("MAO_COMPUTER_USE_RUNTIME_HAS_MCU=1")
             add_linkdirs(path.directory(mcu_runtime_static_lib))

@@ -150,6 +150,12 @@ def main() -> int:
     parser.add_argument("--eigen-source", type=Path,
                         help="optional pre-fetched Eigen source directory for restricted networks")
     parser.add_argument(
+        "--directml-root",
+        type=Path,
+        default=Path(os.environ["MCU_DIRECTML_ROOT"]) if os.environ.get("MCU_DIRECTML_ROOT") else None,
+        help="custom DirectML SDK root containing include/DirectML.h and lib/DirectML.lib",
+    )
+    parser.add_argument(
         "--providers",
         default=os.environ.get("MCU_ORT_BUILD_PROVIDERS", "AUTO"),
         help="comma-separated ORT providers, or AUTO for GPU-first with CPU fallback",
@@ -165,6 +171,17 @@ def main() -> int:
     if args.parallel < 1:
         raise SystemExit("--parallel must be at least 1")
     providers = resolve_providers(args.providers, platform.system())
+    directml_root = args.directml_root.resolve() if args.directml_root else None
+    if "DmlExecutionProvider" in providers and platform.system() == "Windows":
+        if directml_root is None:
+            raise SystemExit(
+                "DmlExecutionProvider requires --directml-root or MCU_DIRECTML_ROOT "
+                "for a reproducible static bundle"
+            )
+        if not (directml_root / "include" / "DirectML.h").is_file():
+            raise SystemExit(f"DirectML SDK is missing include/DirectML.h: {directml_root}")
+        if not (directml_root / "lib" / "DirectML.lib").is_file():
+            raise SystemExit(f"DirectML SDK is missing lib/DirectML.lib: {directml_root}")
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
     if args.reuse:
@@ -233,8 +250,14 @@ def main() -> int:
             # Limit per-project source-level fan-out. With several ORT targets
             # scheduled by --parallel, unbounded /MP can start dozens of cl.exe
             # processes and exhaust a 16 GB build host.
-            "-DCMAKE_CXX_FLAGS=/MP8 /wd4702 /FIchrono",
+            "-DCMAKE_CXX_FLAGS=/MP8 /wd4127 /wd4702 /D_SILENCE_CXX23_DENORM_DEPRECATION_WARNING /FIchrono",
         ]
+        if "DmlExecutionProvider" in providers:
+            flags += [
+                "-Donnxruntime_USE_CUSTOM_DIRECTML=ON",
+                f"-Ddml_INCLUDE_DIR={directml_root / 'include'}",
+                f"-Ddml_LIB_DIR={directml_root / 'lib'}",
+            ]
     elif platform.system() == "Darwin":
         flags += ["-DCMAKE_OSX_DEPLOYMENT_TARGET=13.0", "-DCMAKE_OSX_ARCHITECTURES=" + ("arm64" if "arm" in args.arch else "x86_64")]
     else:
@@ -263,6 +286,13 @@ def main() -> int:
         "onnxruntime_providers_shared.lib",
     }
     stage_dependency_archives(build, install, ignored_provider_shared)
+    provider_dependencies = []
+    if "DmlExecutionProvider" in providers and platform.system() == "Windows":
+        directml = directml_root / "lib" / "DirectML.lib"
+        target = install / "lib" / "deps" / f"DirectML-{digest(directml)[:12]}.lib"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(directml, target)
+        provider_dependencies.append(target.relative_to(output).as_posix())
     libraries = [path.relative_to(output).as_posix() for path in install.rglob("*")
                  if path.is_file() and path.suffix.lower() in {".a", ".lib"}
                  and path.name.lower() not in ignored_provider_shared]
@@ -286,6 +316,7 @@ def main() -> int:
         "providers": providers,
         "flags": flags,
         "excludedArtifacts": excluded,
+        "providerDependencies": provider_dependencies,
     }
     (output / "ort-static.json").write_text(json.dumps(receipt, sort_keys=True, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(receipt, sort_keys=True))

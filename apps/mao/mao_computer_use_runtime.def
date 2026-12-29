@@ -9,4 +9,5 @@ EXPORTS
     mcu_combo_v621_manifest
     mcu_combo_v621_resource_info
     mcu_combo_v621_resource_bytes
+    mcu_combo_provider_manifest
     MaoComputerUseRuntimeVddOwner

@@ -47,6 +47,7 @@ MAO_COMPUTER_USE_RUNTIME_API size_t mcu_combo_v621_resource_bytes(uint32_t index
                                                                    size_t offset,
                                                                    uint8_t* out,
                                                                    size_t capacity);
+MAO_COMPUTER_USE_RUNTIME_API size_t mcu_combo_provider_manifest(uint8_t* out, size_t capacity);
 
 #ifdef __cplusplus
 }

@@ -35,11 +35,14 @@ validates its SHA-256 and `mcu-runtime.json` before linking. The bundle contains
 only the precompiled MCU static archive, its link-safe Windows companion when
 needed, the ORT/model digests, provider list and license notices. Its manifest
 uses schema `mao.mcu.runtime/1`, declares `sourcePolicy: closed-binary-only`,
-and records the `version`, `sha256`, `modelSha256`, `providers`, `platform`,
-`arch`, `staticLibrary` and `linkLibrary` fields. ORT and the V1.4 INT8 model
+and records the `version`, `sha256`, `modelSha256`, `providers`, optional
+`providerLibraries`, `platform`, `arch`, `staticLibrary` and `linkLibrary`
+fields. ORT and the V1.4 INT8 model
 are already statically linked into the MCU archive, then CrossDesk links that
-archive into the final MAO DLL. The final dependency receipt rejects any
-external ONNX Runtime, CUDA, DirectML or CoreML library.
+archive into the final MAO DLL. `providerLibraries` lists only system import
+libraries required by a compiled provider, such as DirectML and its Windows
+graphics APIs. The final dependency receipt rejects an external ORT or model
+bundle and does not silently add an unlisted provider.
 
 Use `python apps/mao/fetch_mcu_runtime.py` to validate a bundle locally. The
 CI workflow reads these repository variables for each matrix entry

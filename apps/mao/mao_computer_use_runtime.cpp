@@ -26,6 +26,7 @@ uint32_t mcu_combo_v621_resource_count(void);
 size_t mcu_combo_v621_manifest(uint8_t*, size_t);
 size_t mcu_combo_v621_resource_info(uint32_t, uint8_t*, size_t);
 size_t mcu_combo_v621_resource_bytes(uint32_t, size_t, uint8_t*, size_t);
+size_t mcu_combo_provider_manifest(uint8_t*, size_t);
 }
 #endif
 
@@ -45,12 +46,16 @@ Json RuntimeInfo() {
   const auto manifestSize = mcu_combo_v621_manifest(nullptr, 0);
   std::vector<uint8_t> manifest(manifestSize);
   if (manifestSize) mcu_combo_v621_manifest(manifest.data(), manifest.size());
+  const auto providerSize = mcu_combo_provider_manifest(nullptr, 0);
+  std::vector<uint8_t> providers(providerSize);
+  if (providerSize) mcu_combo_provider_manifest(providers.data(), providers.size());
   return Json{{"name", "mao-computer-use-runtime"},
               {"abi", "mao-computer-use-runtime/1"},
               {"mcuLinked", true},
               {"mcuAbi", mcu_combo_abi_version()},
               {"resourceCount", mcu_combo_v621_resource_count()},
-              {"resourceManifest", std::string(manifest.begin(), manifest.end())}};
+              {"resourceManifest", std::string(manifest.begin(), manifest.end())},
+              {"providerManifest", std::string(providers.begin(), providers.end())}};
 #else
   return Json{{"name", "mao-computer-use-runtime"},
               {"abi", "mao-computer-use-runtime/1"},
@@ -283,6 +288,7 @@ MAO_COMPUTER_USE_RUNTIME_API uint32_t mcu_combo_v621_resource_count(void) { retu
 MAO_COMPUTER_USE_RUNTIME_API size_t mcu_combo_v621_manifest(uint8_t*, size_t) { return 0; }
 MAO_COMPUTER_USE_RUNTIME_API size_t mcu_combo_v621_resource_info(uint32_t, uint8_t*, size_t) { return 0; }
 MAO_COMPUTER_USE_RUNTIME_API size_t mcu_combo_v621_resource_bytes(uint32_t, size_t, uint8_t*, size_t) { return 0; }
+MAO_COMPUTER_USE_RUNTIME_API size_t mcu_combo_provider_manifest(uint8_t*, size_t) { return 0; }
 #endif
 
 MAO_COMPUTER_USE_RUNTIME_API mao_computer_use_runtime_handle mao_computer_use_runtime_create(const char* bind_json) {
