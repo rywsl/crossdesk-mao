@@ -86,7 +86,10 @@ the next topology refresh. `destroy_virtual_display` accepts only a matching
 virtual display key and revision, releases the VDD owned by the current Host
 session, and returns the refreshed inventory. A physical display cannot be
 destroyed through this operation. A display target is optional because the check
-skips preview when the host reports no displays.
+skips preview when the host reports no displays. Display discovery and preview
+binding do not acquire a capture backend until a display surface is selected,
+so a newly attached MCU surface does not race the inventory Host for the same
+DXGI output.
 
 ```sh
 python apps/mao/verify_web_selection.py path/to/mao-crossdesk-host.exe
