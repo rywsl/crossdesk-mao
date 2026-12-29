@@ -20,7 +20,8 @@ class DisplayTopologyRefreshTest(unittest.TestCase):
     def test_vdd_destroy_releases_owned_device_and_waits_for_topology_removal(self):
         display = (ROOT / "apps/mao/display_desktop.cpp").read_text(encoding="utf8")
         destroy = display[display.index("bool WindowsDesktop::DestroyVirtualDisplay") :]
-        self.assertIn("virtual_display_.Release(error)", destroy)
+        self.assertIn("virtual_display_.Release()", destroy)
+        self.assertIn("virtual_display_.NeedsRelease()", destroy)
         self.assertIn("capturer_->RefreshDisplayTopology()", destroy)
         self.assertIn("virtual_display_not_removed", destroy)
         self.assertIn('item.kind == "virtual"', destroy)
