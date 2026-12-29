@@ -1,12 +1,15 @@
 import argparse
 import hashlib
 import json
+import os
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from build_static_ort import resolve_providers
 from verify_static_runtime import verify
 
 
@@ -21,6 +24,20 @@ def receipt_digest(root: Path, libraries: list[str]) -> str:
 
 
 class StaticRuntimeVerificationTest(unittest.TestCase):
+    def test_gpu_first_provider_resolution_keeps_cpu_fallback(self):
+        self.assertEqual(
+            resolve_providers("DmlExecutionProvider,CPUExecutionProvider", "Windows"),
+            ["DmlExecutionProvider", "CPUExecutionProvider"],
+        )
+        self.assertEqual(resolve_providers("AUTO", "Windows"), ["DmlExecutionProvider", "CPUExecutionProvider"])
+        with patch.dict(os.environ, {
+            "CUDA_PATH": "",
+            "CUDA_HOME": "",
+            "ROCM_PATH": "",
+            "HIP_PATH": "",
+        }, clear=False):
+            self.assertEqual(resolve_providers("AUTO", "Linux"), ["CPUExecutionProvider"])
+
     def make_inputs(self, shared: bool = False):
         directory = tempfile.TemporaryDirectory()
         root = Path(directory.name)

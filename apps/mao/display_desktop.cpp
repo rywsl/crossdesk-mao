@@ -108,7 +108,7 @@ WindowsDesktop::WindowsDesktop(std::string session_key)
                                const MiniRtcNativeVideoFrame* native_frame) {
     OnFrame(data, size, width, height, stream_id, native_frame);
   };
-  if (capturer_->Init(30, callback) != 0)
+  if (capturer_->Init(kDesktopWatchFrameRate, callback) != 0)
     throw std::runtime_error("SCREEN_CAPTURE_PERMISSION_REQUIRED");
   initialized_ = true;
   if (capturer_->Start(true) != 0)
@@ -133,6 +133,17 @@ WindowsDesktop::~WindowsDesktop() {
     capturer_->Destroy();
   }
   if (mouse_) mouse_->Destroy();
+}
+
+void WindowsDesktop::SetCaptureFrameRate(int fps) {
+  if (!capturer_) return;
+  capturer_->SetCaptureFrameRate(std::clamp(fps, 1, 60));
+}
+
+void WindowsDesktop::SetHumanControl(bool active) {
+  human_control_ = active;
+  if (active) RestorePhysicalMouseIsolation();
+  else ConfigurePhysicalMouseIsolation();
 }
 
 void WindowsDesktop::RebuildDisplays() {
@@ -167,7 +178,17 @@ void WindowsDesktop::RebuildDisplays() {
   std::string revision_input;
   for (const auto& entry : revision_entries) revision_input += entry;
   revision_ = "display-rev-" + Hex(Fnv1a(revision_input));
-  if (mouse_) ConfigurePhysicalMouseIsolation();
+  if (!virtual_display_.active()) topology_reasserted_revision_.clear();
+  if (mouse_ && !human_control_) ConfigurePhysicalMouseIsolation();
+  if (virtual_display_.active() && topology_reasserted_revision_ != revision_) {
+    std::string error;
+    if (virtual_display_.ReassertTopology(&error)) {
+      topology_reasserted_revision_ = revision_;
+    } else {
+      LOG_WARN("MAO VDD: physical topology reassertion deferred: {}",
+               error.empty() ? "unknown_error" : error);
+    }
+  }
 }
 
 void WindowsDesktop::ConfigurePhysicalMouseIsolation() {
@@ -399,6 +420,10 @@ bool WindowsDesktop::CreateVirtualDisplay(int width, int height, std::string* er
   }
   auto settings = ::crossdesk::ResolveVirtualDisplaySettings(false);
   settings.mode = ::crossdesk::VirtualDisplayMode{width, height};
+  // A new acquisition owns a fresh topology assertion. Do not let a revision
+  // from a previous virtual display suppress the first reassertion after
+  // recreation.
+  topology_reasserted_revision_.clear();
   // A live 2560x1440 stream converts every NV12 frame to BGRX on the host.
   // Provisioning a VDD can take several seconds, so keep the existing desktop
   // session responsive without paying the normal 30 fps conversion cost.
@@ -408,7 +433,7 @@ bool WindowsDesktop::CreateVirtualDisplay(int width, int height, std::string* er
       if (capturer) capturer->SetCaptureFrameRate(5);
     }
     ~CaptureRateGuard() {
-      if (capturer) capturer->SetCaptureFrameRate(30);
+      if (capturer) capturer->SetCaptureFrameRate(kDesktopWatchFrameRate);
     }
   } capture_rate_guard(capturer_.get());
   virtual_display_.PrepareAcquire();
@@ -476,6 +501,7 @@ bool WindowsDesktop::Release() {
 
 void WindowsDesktop::Pause() {
   if (!capturer_ || !running_) return;
+  SetCaptureFrameRate(kDesktopWatchFrameRate);
   capturer_->Stop();
   running_ = false;
   Release();

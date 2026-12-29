@@ -324,7 +324,11 @@ static int RunDisplayHost() {
     while (!done.load()) {
       std::this_thread::sleep_for(std::chrono::milliseconds(50));
       std::lock_guard guard(lock);
-      if (session.Expire(Clock::now())) desktop.Release();
+      if (session.Expire(Clock::now())) {
+        desktop.SetHumanControl(false);
+        desktop.SetCaptureFrameRate(kDesktopWatchFrameRate);
+        desktop.Release();
+      }
     }
   });
   const auto revision = desktop.revision();
@@ -343,7 +347,11 @@ static int RunDisplayHost() {
       {
         std::unique_lock guard(lock);
         try {
-          if (session.Expire(Clock::now())) desktop.Release();
+          if (session.Expire(Clock::now())) {
+            desktop.SetHumanControl(false);
+            desktop.SetCaptureFrameRate(kDesktopWatchFrameRate);
+            desktop.Release();
+          }
           const auto op = msg.at("op").get<std::string>();
           if (op == "revoke") {
             session.Revoke();
@@ -409,8 +417,14 @@ static int RunDisplayHost() {
                 reply["frame"] = session.Captured(Clock::now());
               } else if (op == "grant") {
                 session.Grant(msg, Clock::now());
+                desktop.SetHumanControl(session.writer() == "human");
+                desktop.SetCaptureFrameRate(session.writer() == "human"
+                                                ? kDesktopHumanFrameRate
+                                                : kDesktopWatchFrameRate);
               } else if (op == "pause") {
                 session.Fence();
+                desktop.SetHumanControl(false);
+                desktop.SetCaptureFrameRate(kDesktopWatchFrameRate);
                 desktop.Pause();
               } else if (op == "heartbeat") {
                 session.Authorize(msg, Clock::now(), false);
@@ -628,7 +642,11 @@ static int Run() {
     while (!done.load()) {
       std::this_thread::sleep_for(std::chrono::milliseconds(50));
       std::lock_guard guard(lock);
-      if (session.Expire(Clock::now())) desktop.Release();
+      if (session.Expire(Clock::now())) {
+        desktop.SetHumanControl(false);
+        desktop.SetCaptureFrameRate(kDesktopWatchFrameRate);
+        desktop.Release();
+      }
     }
   });
   std::cout << Json{{"ok", true}, {"protocol", "mao.crossdesk.local/1"},
@@ -645,7 +663,11 @@ static int Run() {
       {
         std::unique_lock guard(lock);
         try {
-          if (session.Expire(Clock::now())) desktop.Release();
+          if (session.Expire(Clock::now())) {
+            desktop.SetHumanControl(false);
+            desktop.SetCaptureFrameRate(kDesktopWatchFrameRate);
+            desktop.Release();
+          }
           const auto op = msg.at("op").get<std::string>();
           if (op == "revoke") {
             session.Revoke();
@@ -662,8 +684,14 @@ static int Run() {
               reply["frame"] = session.Captured(Clock::now());
             } else if (op == "grant") {
               session.Grant(msg, Clock::now());
+              desktop.SetHumanControl(session.writer() == "human");
+              desktop.SetCaptureFrameRate(session.writer() == "human"
+                                              ? kDesktopHumanFrameRate
+                                              : kDesktopWatchFrameRate);
             } else if (op == "pause") {
               session.Fence();
+              desktop.SetHumanControl(false);
+              desktop.SetCaptureFrameRate(kDesktopWatchFrameRate);
               desktop.Pause();
             } else if (op == "heartbeat") {
               session.Authorize(msg, Clock::now(), false);

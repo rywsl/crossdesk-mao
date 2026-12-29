@@ -13,6 +13,11 @@ namespace crossdesk::mao {
 using Json = nlohmann::json;
 using Clock = std::chrono::steady_clock;
 
+// Keep idle projections inexpensive and reserve the interactive ceiling for
+// an explicit human takeover.
+inline constexpr int kDesktopWatchFrameRate = 15;
+inline constexpr int kDesktopHumanFrameRate = 60;
+
 inline void Require(bool pass, const char* message) {
   if (!pass) throw std::runtime_error(message);
 }

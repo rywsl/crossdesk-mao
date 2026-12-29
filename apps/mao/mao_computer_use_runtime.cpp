@@ -35,6 +35,8 @@ using crossdesk::mao::Session;
 using crossdesk::mao::Clock;
 using crossdesk::mao::Decode;
 using crossdesk::mao::Require;
+using crossdesk::mao::kDesktopHumanFrameRate;
+using crossdesk::mao::kDesktopWatchFrameRate;
 
 constexpr std::size_t kMaxJsonBytes = 2 * 1024 * 1024;
 
@@ -179,10 +181,16 @@ struct Core {
     }
     if (op == "grant") {
       session_.Grant(request, Clock::now());
+      desktop_->SetHumanControl(session_.writer() == "human");
+      desktop_->SetCaptureFrameRate(session_.writer() == "human"
+                                        ? kDesktopHumanFrameRate
+                                        : kDesktopWatchFrameRate);
       return Base(Json::object());
     }
     if (op == "pause") {
       session_.Fence();
+      desktop_->SetHumanControl(false);
+      desktop_->SetCaptureFrameRate(kDesktopWatchFrameRate);
       Release();
       return Base(Json::object());
     }
@@ -225,7 +233,11 @@ struct Core {
   }
 
   void Release() {
-    if (desktop_) desktop_->Release();
+    if (desktop_) {
+      desktop_->SetHumanControl(false);
+      desktop_->SetCaptureFrameRate(kDesktopWatchFrameRate);
+      desktop_->Release();
+    }
   }
 
   Json Capture() {

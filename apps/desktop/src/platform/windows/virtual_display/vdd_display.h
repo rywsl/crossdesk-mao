@@ -75,6 +75,9 @@ bool SyncVddRefreshRate(bool for_privacy, std::string* error);
 // Never persists the virtual resolution in Windows display configuration.
 bool ApplyVddDisplayMode(VirtualDisplayMode requested, std::string* error);
 bool ResizeFollowDisplay(VirtualDisplayMode requested);
+// Reapply the current physical active paths while keeping the managed headless
+// output independent after a physical monitor hotplug.
+bool ReassertHeadlessDisplayTopology(std::string* error = nullptr);
 
 // Windows remembers scaling per output. Only override a single managed
 // target and restore its scale before releasing the device.
@@ -105,6 +108,7 @@ class VddDisplay {
   bool Create(const VirtualDisplaySettings& settings, bool for_privacy, std::string* error,
               const std::function<bool(const std::wstring&)>& arrived);
   bool Release(std::string* error);
+  bool ReassertTopology(std::string* error);
   bool owned() const { return device_ != nullptr || !instance_.empty(); }
 
  private:

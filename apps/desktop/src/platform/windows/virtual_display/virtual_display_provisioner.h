@@ -29,6 +29,9 @@ class VirtualDisplayProvisioner {
       delete;
 
   bool Acquire(VirtualDisplaySettings settings, std::string* error, bool for_privacy = false);
+  bool ReassertTopology(std::string* error) {
+    return !active() || display_.ReassertTopology(error);
+  }
   // Owner calls this before launching an Acquire worker. Clearing cancellation
   // inside the worker would lose a Stop() racing with thread startup.
   void PrepareAcquire() { cancel_.store(false, std::memory_order_relaxed); }

@@ -18,6 +18,52 @@ from pathlib import Path
 
 
 ORT_VERSION = "1.20.1"
+SUPPORTED_PROVIDERS = {
+    "CPUExecutionProvider",
+    "CUDAExecutionProvider",
+    "ROCMExecutionProvider",
+    "DmlExecutionProvider",
+    "CoreMLExecutionProvider",
+    "OpenVINOExecutionProvider",
+    "DnnlExecutionProvider",
+    "XNNPACKExecutionProvider",
+}
+
+
+def resolve_providers(value: str | None, system: str) -> list[str]:
+    """Resolve a GPU-first provider order with an unconditional CPU fallback.
+
+    ``AUTO`` selects DirectML on Windows, CoreML on macOS and CUDA/ROCm when
+    their SDK environment is present on Linux. The closed MCU bundle remains
+    the source of the actual provider implementation. This script only makes
+    the ORT build receipt explicit and never silently claims a provider that
+    was not requested.
+    """
+    raw = (value or "AUTO").strip()
+    if not raw or raw.upper() == "AUTO":
+        if system == "Windows":
+            names = ["DmlExecutionProvider"]
+        elif system == "Darwin":
+            names = ["CoreMLExecutionProvider"]
+        elif os.environ.get("CUDA_PATH") or os.environ.get("CUDA_HOME"):
+            names = ["CUDAExecutionProvider"]
+        elif os.environ.get("ROCM_PATH") or os.environ.get("HIP_PATH"):
+            names = ["ROCMExecutionProvider"]
+        else:
+            names = []
+    else:
+        names = [item.strip() for item in raw.split(",") if item.strip()]
+    aliases = {"DirectMLExecutionProvider": "DmlExecutionProvider", "DMLExecutionProvider": "DmlExecutionProvider"}
+    normalized: list[str] = []
+    for item in names + ["CPUExecutionProvider"]:
+        item = aliases.get(item, item)
+        if item not in SUPPORTED_PROVIDERS:
+            raise SystemExit(f"unsupported ONNX Runtime execution provider: {item}")
+        if item not in normalized:
+            normalized.append(item)
+    if normalized[-1] != "CPUExecutionProvider":
+        normalized = [item for item in normalized if item != "CPUExecutionProvider"] + ["CPUExecutionProvider"]
+    return normalized
 
 
 def digest(path: Path) -> str:
@@ -104,6 +150,11 @@ def main() -> int:
     parser.add_argument("--eigen-source", type=Path,
                         help="optional pre-fetched Eigen source directory for restricted networks")
     parser.add_argument(
+        "--providers",
+        default=os.environ.get("MCU_ORT_BUILD_PROVIDERS", "AUTO"),
+        help="comma-separated ORT providers, or AUTO for GPU-first with CPU fallback",
+    )
+    parser.add_argument(
         "--reuse",
         action="store_true",
         help="reuse and verify an existing ort-static.json bundle without rebuilding",
@@ -113,6 +164,7 @@ def main() -> int:
         raise SystemExit(f"unsupported ONNX Runtime version {args.version}, expected {ORT_VERSION}")
     if args.parallel < 1:
         raise SystemExit("--parallel must be at least 1")
+    providers = resolve_providers(args.providers, platform.system())
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
     if args.reuse:
@@ -141,14 +193,14 @@ def main() -> int:
         "-Donnxruntime_ENABLE_TRAINING=OFF",
         "-Donnxruntime_ENABLE_TRAINING_OPS=OFF",
         "-Donnxruntime_ENABLE_TRAINING_TORCH_INTEROP=OFF",
-        "-Donnxruntime_USE_CUDA=OFF",
+        f"-Donnxruntime_USE_CUDA={'ON' if 'CUDAExecutionProvider' in providers else 'OFF'}",
         "-Donnxruntime_USE_TENSORRT=OFF",
-        "-Donnxruntime_USE_ROCM=OFF",
-        "-Donnxruntime_USE_OPENVINO=OFF",
-        "-Donnxruntime_USE_COREML=OFF",
-        "-Donnxruntime_USE_DNNL=OFF",
+        f"-Donnxruntime_USE_ROCM={'ON' if 'ROCMExecutionProvider' in providers else 'OFF'}",
+        f"-Donnxruntime_USE_OPENVINO={'ON' if 'OpenVINOExecutionProvider' in providers else 'OFF'}",
+        f"-Donnxruntime_USE_COREML={'ON' if 'CoreMLExecutionProvider' in providers else 'OFF'}",
+        f"-Donnxruntime_USE_DNNL={'ON' if 'DnnlExecutionProvider' in providers else 'OFF'}",
         "-Donnxruntime_USE_NNAPI_BUILTIN=OFF",
-        "-Donnxruntime_USE_XNNPACK=OFF",
+        f"-Donnxruntime_USE_XNNPACK={'ON' if 'XNNPACKExecutionProvider' in providers else 'OFF'}",
         # CMake 4 removed compatibility with the very old minimum versions
         # declared by ONNX Runtime's vendored nlohmann_json package. This is a
         # no-op on the CMake 3 versions used by the hosted CI runners.
@@ -163,7 +215,7 @@ def main() -> int:
     ]
     if platform.system() == "Windows":
         flags += [
-            "-Donnxruntime_USE_DML=OFF",
+            f"-Donnxruntime_USE_DML={'ON' if 'DmlExecutionProvider' in providers else 'OFF'}",
             "-Donnxruntime_USE_WINML=OFF",
             "-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded",
             "-DABSL_MSVC_STATIC_RUNTIME=ON",
@@ -231,7 +283,7 @@ def main() -> int:
         "version": args.version,
         "sha256": canonical,
         "libraries": libraries,
-        "providers": ["CPUExecutionProvider"],
+        "providers": providers,
         "flags": flags,
         "excludedArtifacts": excluded,
     }

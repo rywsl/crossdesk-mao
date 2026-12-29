@@ -42,7 +42,7 @@ PosixDesktop::PosixDesktop(int display_index) : display_index_(display_index) {
                                const MiniRtcNativeVideoFrame* native_frame) {
     OnFrame(data, size, width, height, stream_id, native_frame);
   };
-  if (capturer_->Init(30, callback) != 0)
+  if (capturer_->Init(kDesktopWatchFrameRate, callback) != 0)
     throw std::runtime_error("SCREEN_CAPTURE_PERMISSION_REQUIRED");
   initialized_ = true;
   if (capturer_->Start(true) != 0)
@@ -72,6 +72,17 @@ PosixDesktop::~PosixDesktop() {
     capturer_->Destroy();
   }
   if (mouse_) mouse_->Destroy();
+}
+
+void PosixDesktop::SetCaptureFrameRate(int fps) {
+  if (!capturer_) return;
+  capturer_->SetCaptureFrameRate(std::clamp(fps, 1, 60));
+}
+
+void PosixDesktop::SetHumanControl(bool) {
+  // There is no Windows-style ClipCursor state on this adapter. Input remains
+  // routed through the existing native backend, while the shared runtime can
+  // still switch capture cadence at the same lifecycle boundary.
 }
 
 void PosixDesktop::OnFrame(unsigned char* data, int size, int width, int height,
@@ -133,6 +144,7 @@ void PosixDesktop::Start() { EnsureStarted(); }
 
 void PosixDesktop::Pause() {
   if (!capturer_ || !running_) return;
+  SetCaptureFrameRate(kDesktopWatchFrameRate);
   capturer_->Stop();
   running_ = false;
   Release();

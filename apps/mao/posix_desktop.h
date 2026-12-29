@@ -31,6 +31,11 @@ class PosixDesktop {
   PosixDesktop& operator=(const PosixDesktop&) = delete;
 
   Json Capture();
+  // Change capture cadence without changing the selected display.
+  void SetCaptureFrameRate(int fps);
+  // POSIX backends already use the host's native pointer. Keep the same
+  // runtime contract as Windows without introducing a second cursor policy.
+  void SetHumanControl(bool active);
   bool Input(const RemoteAction& action);
   bool Release();
   void Pause();

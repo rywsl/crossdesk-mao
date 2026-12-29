@@ -927,6 +927,40 @@ bool ApplyVddDisplayMode(VirtualDisplayMode requested, std::string* error) {
   return ApplyVddMode(device, chosen, VddTargetFrameRate(), false, error);
 }
 
+bool ReassertHeadlessDisplayTopology(std::string* error) {
+  std::lock_guard lock(windows_display_mode_mutex);
+  const auto device = FindVddDisplayDeviceName();
+  const auto instance = IndependentVddInstance(device, nullptr);
+  if (_wcsicmp(instance.c_str(), kVddHeadlessInstance) != 0) {
+    SetError(error, "vdd_monitor_not_attached");
+    return false;
+  }
+  std::vector<DISPLAYCONFIG_PATH_INFO> paths;
+  std::vector<DISPLAYCONFIG_MODE_INFO> modes;
+  if (!ReadWindowsDisplayConfig(QDC_ALL_PATHS | QDC_VIRTUAL_MODE_AWARE, paths, modes)) {
+    SetError(error, "vdd_topology_query_failed");
+    return false;
+  }
+  VirtualDisplayMode size{};
+  for (const auto& path : paths) {
+    if (_wcsicmp(VddInstance(path.targetInfo).c_str(), instance.c_str()) != 0) continue;
+    const UINT32 index = (path.flags & DISPLAYCONFIG_PATH_SUPPORT_VIRTUAL_MODE)
+        ? path.sourceInfo.sourceModeInfoIdx : path.sourceInfo.modeInfoIdx;
+    if (index < modes.size() && modes[index].infoType == DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE) {
+      size = {static_cast<int>(modes[index].sourceMode.width),
+              static_cast<int>(modes[index].sourceMode.height)};
+    }
+    break;
+  }
+  if (!ValidDisplayMode(size)) size = ResolveVirtualDisplaySettings(false).mode;
+  const auto physical_topology = CapturePhysicalTopology();
+  if (physical_topology.empty()) {
+    SetError(error, "vdd_physical_topology_unavailable");
+    return false;
+  }
+  return TryActivateIndependentVddPath(instance, physical_topology, size, error);
+}
+
 namespace {
 
 // The privacy guard can borrow a headless output. Both need the same modes
@@ -1179,6 +1213,14 @@ bool VddDisplay::Release(std::string* error) {
   }
   instance_.clear();
   return true;
+}
+
+bool VddDisplay::ReassertTopology(std::string* error) {
+  if (instance_.empty()) {
+    SetError(error, "vdd_monitor_not_attached");
+    return false;
+  }
+  return ReassertHeadlessDisplayTopology(error);
 }
 
 }  // namespace crossdesk

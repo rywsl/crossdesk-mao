@@ -58,6 +58,11 @@ class WindowsDesktop {
   // Create one session-owned CrossDesk virtual display and refresh topology.
   // The provisioner releases it when this Host exits.
   bool CreateVirtualDisplay(int width, int height, std::string* error);
+  // Change capture cadence without changing the selected display.
+  void SetCaptureFrameRate(int fps);
+  // Human Web takeover uses the browser's synthetic pointer. Release the
+  // system cursor clip for that interval and restore it when watching resumes.
+  void SetHumanControl(bool active);
   Json Capture();
   bool Input(const RemoteAction& action);
   bool Release();
@@ -84,6 +89,7 @@ class WindowsDesktop {
   std::vector<DisplayDescriptor> displays_;
   std::string session_key_;
   std::string revision_;
+  std::string topology_reasserted_revision_;
   int display_index_ = -1;
   mutable std::mutex mutex_;
   std::condition_variable frame_ready_;
@@ -93,6 +99,7 @@ class WindowsDesktop {
   bool initialized_ = false;
   bool running_ = false;
   bool physical_mouse_clip_saved_ = false;
+  bool human_control_ = false;
   RECT previous_mouse_clip_{};
   std::string physical_mouse_key_;
   std::set<std::tuple<std::size_t, std::uint32_t, bool>> pressed_keys_;
