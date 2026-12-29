@@ -104,6 +104,32 @@ def stage_dependency_archives(build: Path, install: Path, ignored_names: set[str
         shutil.copy2(path, target)
 
 
+def build_external_static_dependencies(build: Path, configuration: str, parallel: int) -> None:
+    """Build external static targets that ORT does not pull into ALL_BUILD.
+
+    ORT 1.20.1 can generate RE2 as a separate FetchContent project while the
+    installed provider archive still references its symbols.  The top-level
+    build may therefore finish without producing ``re2.lib`` or ``libre2.a``.
+    Build that project explicitly when its build directory exists and has not
+    produced an archive yet.  The resulting archive is collected by
+    ``stage_dependency_archives`` and becomes part of the verified receipt.
+    """
+    re2_build = build / "_deps" / "re2-build"
+    if not re2_build.is_dir():
+        return
+    if any(path.is_file() and path.suffix.lower() in {".a", ".lib"}
+           for path in re2_build.rglob("*")):
+        return
+    cmake = shutil.which("cmake")
+    if not cmake:
+        raise SystemExit("cmake is required to build the external RE2 target")
+    subprocess.run(
+        [cmake, "--build", str(re2_build), "--config", configuration,
+         "--parallel", str(parallel)],
+        check=True,
+    )
+
+
 def load_reusable_receipt(output: Path) -> dict:
     receipt_path = output / "ort-static.json"
     if not receipt_path.is_file():
@@ -276,6 +302,7 @@ def main() -> int:
         [cmake, "--build", str(build), "--config", "Release", "--parallel", str(args.parallel)],
         check=True,
     )
+    build_external_static_dependencies(build, "Release", args.parallel)
     subprocess.run([cmake, "--install", str(build), "--config", "Release"], check=True)
     # Only the install tree is a release input. CMake's build tree contains
     # intermediate archives and import libraries that can duplicate symbols or
