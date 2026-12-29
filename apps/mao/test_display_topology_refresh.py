@@ -25,7 +25,8 @@ class DisplayTopologyRefreshTest(unittest.TestCase):
         destroy = display[display.index("bool WindowsDesktop::DestroyVirtualDisplay") :]
         self.assertIn("virtual_display_.Release()", destroy)
         self.assertIn("virtual_display_.NeedsRelease()", destroy)
-        self.assertIn("capturer_->RefreshDisplayTopology()", destroy)
+        self.assertIn("capturer_->RefreshIdleDisplays", destroy)
+        self.assertIn("idle GDI enumerator", destroy)
         self.assertIn("virtual_display_not_removed", destroy)
         self.assertIn('item.kind == "virtual"', destroy)
 

@@ -565,7 +565,10 @@ bool WindowsDesktop::DestroyVirtualDisplay(const std::string& key, std::string* 
   }
   const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
   for (;;) {
-    if (capturer_->RefreshDisplayTopology() == 0) {
+    // The inventory Host is intentionally stopped between requests. Use the
+    // idle GDI enumerator after releasing the VDD instead of requiring a live
+    // DXGI capture backend just to observe the monitor removal.
+    if (capturer_->RefreshIdleDisplays([](std::size_t) { return true; })) {
       RefreshDisplays();
       const auto still_present = std::any_of(displays_.begin(), displays_.end(),
                                              [](const auto& item) { return item.kind == "virtual"; });
