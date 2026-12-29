@@ -71,6 +71,21 @@ class DisplayTopologyRefreshTest(unittest.TestCase):
         self.assertIn("SDC_ALLOW_CHANGES is deliberately forbidden", activate)
         self.assertNotIn("result = apply(SDC_ALLOW_CHANGES)", activate)
 
+    def test_vdd_topology_replays_current_physical_refresh_timing(self):
+        display = (ROOT / "apps/desktop/src/platform/windows/virtual_display/vdd_display.cpp").read_text(
+            encoding="utf8"
+        )
+        snapshot = display[display.index("struct PhysicalTopologyEntry") : display.index(
+            "bool TryActivateIndependentVddPath"
+        )]
+        activate = display[display.index("bool TryActivateIndependentVddPath") : display.index(
+            "bool ActivateIndependentVddPath"
+        )]
+        self.assertIn("EnumDisplaySettingsExW", snapshot)
+        self.assertIn("has_target_mode", snapshot)
+        self.assertIn("targetVideoSignalInfo.vSyncFreq", activate)
+        self.assertIn("found->second.refresh_rate", activate)
+
     def test_virtual_displays_are_classified_and_preview_waits_for_matching_frame(self):
         display = (ROOT / "apps/mao/display_desktop.cpp").read_text(encoding="utf8")
         self.assertIn("IsVddDisplayDevice", display)

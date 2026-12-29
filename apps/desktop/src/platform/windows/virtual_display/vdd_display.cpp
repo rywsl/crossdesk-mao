@@ -525,6 +525,8 @@ struct PhysicalTopologyEntry {
   bool active = false;
   DISPLAYCONFIG_RATIONAL refresh_rate{};
   DISPLAYCONFIG_SCANLINE_ORDERING scan_line_ordering = DISPLAYCONFIG_SCANLINE_ORDERING_UNSPECIFIED;
+  bool has_target_mode = false;
+  DISPLAYCONFIG_TARGET_MODE target_mode{};
 };
 
 using PhysicalTopologySnapshot = std::unordered_map<std::string, PhysicalTopologyEntry>;
@@ -545,6 +547,13 @@ PhysicalTopologySnapshot CapturePhysicalTopology() {
       PhysicalTopologyEntry entry{
           (path.flags & DISPLAYCONFIG_PATH_ACTIVE) != 0, path.targetInfo.refreshRate,
           path.targetInfo.scanLineOrdering};
+      const UINT32 target_index = (path.flags & DISPLAYCONFIG_PATH_SUPPORT_VIRTUAL_MODE)
+          ? path.targetInfo.targetModeInfoIdx : path.targetInfo.modeInfoIdx;
+      if (target_index < modes.size() &&
+          modes[target_index].infoType == DISPLAYCONFIG_MODE_INFO_TYPE_TARGET) {
+        entry.has_target_mode = true;
+        entry.target_mode = modes[target_index].targetMode;
+      }
       DISPLAYCONFIG_SOURCE_DEVICE_NAME source{};
       source.header = {DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, sizeof(source),
                        path.sourceInfo.adapterId, path.sourceInfo.id};
@@ -656,6 +665,18 @@ bool TryActivateIndependentVddPath(const std::wstring& instance,
           path.targetInfo.refreshRate = found->second.refresh_rate;
           path.targetInfo.scanLineOrdering = found->second.scan_line_ordering;
         }
+        if (found->second.has_target_mode) {
+          const UINT32 target_index = (path.flags & DISPLAYCONFIG_PATH_SUPPORT_VIRTUAL_MODE)
+              ? path.targetInfo.targetModeInfoIdx : path.targetInfo.modeInfoIdx;
+          if (target_index < modes.size() &&
+              modes[target_index].infoType == DISPLAYCONFIG_MODE_INFO_TYPE_TARGET) {
+            modes[target_index].targetMode = found->second.target_mode;
+            if (found->second.refresh_rate.Numerator != 0 &&
+                found->second.refresh_rate.Denominator != 0)
+              modes[target_index].targetMode.targetVideoSignalInfo.vSyncFreq =
+                  found->second.refresh_rate;
+          }
+        }
       }
       // The active path query can carry a target mode for a path whose source
       // mode is intentionally absent. SetDisplayConfig rejects a target-only
@@ -734,7 +755,7 @@ bool TryActivateIndependentVddPath(const std::wstring& instance,
       }
       continue;
     }
-    verified_physical.emplace(TopologyTargetKey(path.targetInfo), true);
+    verified_physical.emplace(TopologyTargetKey(path.targetInfo), PhysicalTopologyEntry{true});
   }
   for (const auto& [key, active] : physical_topology) {
     if (active.active != (verified_physical.find(key) != verified_physical.end())) {
