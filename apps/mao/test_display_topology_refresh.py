@@ -9,9 +9,10 @@ class DisplayTopologyRefreshTest(unittest.TestCase):
     def test_vdd_creation_rebuilds_capture_backend_before_listing(self):
         display = (ROOT / "apps/mao/display_desktop.cpp").read_text(encoding="utf8")
         create = display[display.index("bool WindowsDesktop::CreateVirtualDisplay") :]
-        self.assertIn("capturer_->RefreshDisplayTopology()", create)
-        self.assertLess(create.index("capturer_->RefreshDisplayTopology()"),
+        self.assertIn("capturer_->RefreshIdleDisplays", create)
+        self.assertLess(create.index("capturer_->RefreshIdleDisplays"),
                         create.index("RefreshDisplays();"))
+        self.assertIn("without starting DXGI", create)
         self.assertIn("std::chrono::seconds(10)", create)
         self.assertIn("std::chrono::milliseconds(200)", create)
         self.assertIn("virtual_display_backend_refresh_failed", create)

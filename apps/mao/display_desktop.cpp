@@ -500,7 +500,11 @@ bool WindowsDesktop::CreateVirtualDisplay(int width, int height, std::string* er
   const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
   bool backend_refreshed = false;
   for (;;) {
-    if (capturer_->RefreshDisplayTopology() == 0) {
+    // The inventory Host deliberately keeps capture stopped. RefreshIdleDisplays
+    // uses the Windows GDI enumerator while idle, so it can observe the newly
+    // attached VDD without starting DXGI, changing the physical topology, or
+    // holding a long-lived capture backend just to create a display surface.
+    if (capturer_->RefreshIdleDisplays([](std::size_t) { return true; })) {
       backend_refreshed = true;
       RefreshDisplays();
       const auto exists = std::any_of(displays_.begin(), displays_.end(), [](const auto& item) {
