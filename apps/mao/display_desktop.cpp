@@ -111,9 +111,11 @@ WindowsDesktop::WindowsDesktop(std::string session_key)
   if (capturer_->Init(kDesktopWatchFrameRate, callback) != 0)
     throw std::runtime_error("SCREEN_CAPTURE_PERMISSION_REQUIRED");
   initialized_ = true;
-  if (capturer_->Start(true) != 0)
-    throw std::runtime_error("SCREEN_CAPTURE_PERMISSION_REQUIRED");
-  running_ = true;
+  // Keep display discovery separate from capture ownership. A LocalDesktop
+  // surface is created for every display allowed by MAO, while the inventory
+  // owner may already hold a DXGI duplication for the physical monitor. Do
+  // not start another capture backend here. Select() records the target while
+  // stopped and Capture()/Input() starts the backend only for that surface.
   RebuildDisplays();
   if (displays_.empty()) throw std::runtime_error("DISPLAY_UNAVAILABLE");
   mouse_ = std::unique_ptr<MouseController>(
