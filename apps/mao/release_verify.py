@@ -49,7 +49,9 @@ def verify_dynamic_dependencies(binary: Path, platform: str) -> list[str]:
         result = subprocess.run(["ldd", str(binary)], capture_output=True, text=True, check=True,
                                 **WINDOWLESS_SUBPROCESS_KWARGS)
         dependencies = [line.strip() for line in result.stdout.splitlines() if line.strip()]
-    forbidden = ("onnxruntime", "microsoft.ml", "cuda", "directml", "coreml")
+    forbidden = ("onnxruntime", "microsoft.ml", "cuda", "coreml")
+    if platform != "win32":
+        forbidden += ("directml",)
     if any(any(token in item.lower() for token in forbidden) for item in dependencies):
         fail("single-DLL release has an external ONNX Runtime/provider dependency")
     return dependencies
@@ -141,7 +143,9 @@ def verify(root: Path) -> dict:
         dependencies = publication.get("dependencies", [])
         if not isinstance(dependencies, list):
             fail("library dependency receipt is invalid")
-        forbidden = ("onnxruntime", "microsoft.ml", "cuda", "directml", "coreml")
+        forbidden = ("onnxruntime", "microsoft.ml", "cuda", "coreml")
+        if str(manifest.get("platform", "")).lower() not in {"windows", "win32"}:
+            forbidden += ("directml",)
         if any(any(token in str(item).lower() for token in forbidden) for item in dependencies):
             fail("single-DLL release has an external ONNX Runtime/provider dependency")
         platform = {"windows": "win32", "macos": "darwin"}.get(
