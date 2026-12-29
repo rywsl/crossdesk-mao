@@ -68,6 +68,9 @@ class ScreenCapturer {
   // Rebuild the active backend and publish all currently attached displays.
   // This is appended to preserve existing plugin vtable slots.
   virtual int RefreshDisplayTopology() { return -1; }
+  // MAO owns virtual display lifetime separately from the capture backend.
+  // Appended to preserve existing plugin vtable slots.
+  virtual void SetRetainVirtualDisplayOnStop(bool retain) {}
 };
 }  // namespace crossdesk
 #endif

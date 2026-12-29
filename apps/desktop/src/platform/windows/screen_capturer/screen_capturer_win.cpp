@@ -1216,7 +1216,7 @@ int ScreenCapturerWin::FinishStop() {
   StopSecureDesktopSharedCapture(secure_shared_session_id_);
   // Finish unplugging before the next Start can probe the desktop. Machine
   // hosts retain their monitor until handoff or exit.
-  if (!unattended_host_) ReleaseVirtualDisplay();
+  if (!unattended_host_ && !retain_virtual_display_on_stop_) ReleaseVirtualDisplay();
   return ret;
 }
 

@@ -55,6 +55,9 @@ class ScreenCapturerWin : public ScreenCapturer {
   void SetCaptureNeeded(std::function<bool()> needed) { capture_needed_ = std::move(needed); }
   void SetWaitingForVdd(std::function<bool()> waiting) { waiting_for_vdd_ = std::move(waiting); }
   void SetCaptureFrameRate(int fps) override;
+  void SetRetainVirtualDisplayOnStop(bool retain) override {
+    retain_virtual_display_on_stop_ = retain;
+  }
   const char* CaptureMethod() const override { return delivered_method_.load(); }
   // Desktop controllers draw their local pointer. Prepare a separate image for
   // Web peers that require cursor pixels, without switching the desktop stream.
@@ -106,6 +109,10 @@ class ScreenCapturerWin : public ScreenCapturer {
   // Lock order: impl_mutex_ before alias_mutex_; never the reverse.
   std::mutex impl_mutex_;
   bool unattended_host_ = false;
+  // MAO may own a VDD outside this capturer and uses short-lived capture
+  // backends for read-only previews. Do not release an adopted VDD merely
+  // because the temporary backend stops.
+  bool retain_virtual_display_on_stop_ = false;
   bool web_cursor_frames_ = false;
   CaptureDib web_cursor_patch_;
   std::vector<uint8_t> web_cursor_nv12_;  // Borrowed through the synchronous send.

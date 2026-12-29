@@ -95,11 +95,28 @@ class DisplayTopologyRefreshTest(unittest.TestCase):
         self.assertIn("capture_display_mismatch", preview)
         self.assertIn("std::chrono::milliseconds(50)", preview)
 
+    def test_mao_preview_retains_session_vdd_when_temporary_backend_stops(self):
+        display = (ROOT / "apps/mao/display_desktop.cpp").read_text(encoding="utf8")
+        backend = (ROOT / "apps/desktop/src/platform/windows/screen_capturer/screen_capturer_win.cpp").read_text(encoding="utf8")
+        header = (ROOT / "apps/desktop/src/screen_capturer/screen_capturer.h").read_text(encoding="utf8")
+        self.assertIn("SetRetainVirtualDisplayOnStop(true)", display)
+        self.assertIn("SetRetainVirtualDisplayOnStop(bool retain)", header)
+        self.assertIn("!unattended_host_ && !retain_virtual_display_on_stop_", backend)
+
+    def test_virtual_preview_keeps_capture_warm_and_close_fences_capture(self):
+        display = (ROOT / "apps/mao/display_desktop.cpp").read_text(encoding="utf8")
+        preview = display[display.index("Json WindowsDesktop::Preview") : display.index("bool WindowsDesktop::CreateVirtualDisplay")]
+        destroy = display[display.index("bool WindowsDesktop::DestroyVirtualDisplay") :]
+        self.assertIn("const bool keep_capture = virtual_display_.active();", preview)
+        self.assertIn("!keep_capture", preview)
+        self.assertIn("if (running_)", destroy)
+        self.assertLess(destroy.index("capturer_->Stop();"), destroy.index("virtual_display_.Release();"))
+
     def test_preview_releases_temporary_capture_backend(self):
         display = (ROOT / "apps/mao/display_desktop.cpp").read_text(encoding="utf8")
         preview = display[display.index("Json WindowsDesktop::Preview") :]
         self.assertIn("const bool was_running = running_;", preview)
-        self.assertIn("if (!was_running && running_)", preview)
+        self.assertIn("if (!was_running && running_ && !keep_capture)", preview)
         self.assertIn("capturer_->Stop();", preview)
         self.assertIn("running_ = false;", preview)
 

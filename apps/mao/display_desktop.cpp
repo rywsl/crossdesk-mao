@@ -103,6 +103,9 @@ WindowsDesktop::WindowsDesktop(std::string session_key)
     : session_key_(std::move(session_key)) {
   capturer_ = std::unique_ptr<ScreenCapturer>(ScreenCapturerFactory().Create());
   if (!capturer_) throw std::runtime_error("screen_capture_unavailable");
+  // Preview starts and stops a temporary capture backend. MAO owns the VDD
+  // session separately, so stopping that backend must not release the VDD.
+  capturer_->SetRetainVirtualDisplayOnStop(true);
   const auto callback = [this](unsigned char* data, int size, int width, int height,
                                const char* stream_id,
                                const MiniRtcNativeVideoFrame* native_frame) {
@@ -406,6 +409,9 @@ Json WindowsDesktop::Capture() {
 Json WindowsDesktop::Preview(const std::string& key) {
   const int previous = display_index_;
   const bool was_running = running_;
+  // Keep a VDD capture backend warm between the 500 ms read-only preview polls.
+  // Repeated Start/Stop cycles can race DWM while the software monitor settles.
+  const bool keep_capture = virtual_display_.active();
   const auto found = std::find_if(displays_.begin(), displays_.end(),
                                   [&](const auto& item) { return item.key == key; });
   if (found == displays_.end()) throw std::runtime_error("DISPLAY_NOT_FOUND");
@@ -437,7 +443,7 @@ Json WindowsDesktop::Preview(const std::string& key) {
     // request completes. A freshly created Host has no selected surface and
     // Capture() starts the backend only for this preview, so stop that
     // temporary capture before returning to the inventory state.
-    if (!was_running && running_) {
+    if (!was_running && running_ && !keep_capture) {
       capturer_->Stop();
       running_ = false;
       std::lock_guard lock(mutex_);
@@ -453,7 +459,7 @@ Json WindowsDesktop::Preview(const std::string& key) {
       // Preserve the capture failure. The parent will observe the next
       // operation as unavailable if the previous target cannot be restored.
     }
-    if (!was_running && running_) {
+    if (!was_running && running_ && !keep_capture) {
       capturer_->Stop();
       running_ = false;
       std::lock_guard lock(mutex_);
@@ -557,6 +563,10 @@ bool WindowsDesktop::DestroyVirtualDisplay(const std::string& key, std::string* 
     frame_height_ = 0;
   }
   frame_ready_.notify_all();
+  if (running_) {
+    capturer_->Stop();
+    running_ = false;
+  }
   SetCaptureFrameRate(5);
   virtual_display_.Release();
   if (virtual_display_.NeedsRelease()) {
