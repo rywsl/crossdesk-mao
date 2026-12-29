@@ -666,13 +666,17 @@ bool TryActivateIndependentVddPath(const std::wstring& instance,
   LONG result = apply(0);
   if (result == ERROR_BAD_CONFIGURATION || result == ERROR_INVALID_PARAMETER ||
       result == ERROR_GEN_FAILURE) {
+    // Retry without the IDD refresh-rate hint, while keeping the complete
+    // supplied topology. SDC_ALLOW_CHANGES is deliberately forbidden here
+    // because Windows may silently renegotiate a physical connector mode and
+    // lower the user's monitor resolution while adding the virtual display.
     for (auto& path : active_paths) {
       if (_wcsicmp(VddInstance(path.targetInfo).c_str(), instance.c_str()) != 0) continue;
       path.targetInfo.refreshRate = {};
       path.targetInfo.scanLineOrdering = DISPLAYCONFIG_SCANLINE_ORDERING_UNSPECIFIED;
       break;
     }
-    result = apply(SDC_ALLOW_CHANGES);
+    result = apply(0);
   }
   if (result != ERROR_SUCCESS) {
     LOG_WARN("VDD: independent topology rejected by SetDisplayConfig, error={}", result);

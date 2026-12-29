@@ -60,6 +60,17 @@ class DisplayTopologyRefreshTest(unittest.TestCase):
         self.assertLess(create.index("ActivateIndependentVddPath"), create.index("arrived(instance_)"))
         self.assertIn("vdd_physical_topology_verify_failed", display)
 
+    def test_vdd_topology_never_allows_windows_to_change_physical_modes(self):
+        display = (ROOT / "apps/desktop/src/platform/windows/virtual_display/vdd_display.cpp").read_text(
+            encoding="utf8"
+        )
+        activate = display[display.index("bool TryActivateIndependentVddPath") : display.index(
+            "bool ActivateIndependentVddPath"
+        )]
+        self.assertIn("SDC_USE_SUPPLIED_DISPLAY_CONFIG", activate)
+        self.assertIn("SDC_ALLOW_CHANGES is deliberately forbidden", activate)
+        self.assertNotIn("result = apply(SDC_ALLOW_CHANGES)", activate)
+
     def test_virtual_displays_are_classified_and_preview_waits_for_matching_frame(self):
         display = (ROOT / "apps/mao/display_desktop.cpp").read_text(encoding="utf8")
         self.assertIn("IsVddDisplayDevice", display)
