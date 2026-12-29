@@ -473,6 +473,7 @@ bool WindowsDesktop::CreateVirtualDisplay(int width, int height, std::string* er
   }
   auto settings = ::crossdesk::ResolveVirtualDisplaySettings(false);
   settings.mode = ::crossdesk::VirtualDisplayMode{width, height};
+  const bool already_owned = virtual_display_.active();
   // A new acquisition owns a fresh topology assertion. Do not let a revision
   // from a previous virtual display suppress the first reassertion after
   // recreation.
@@ -512,6 +513,14 @@ bool WindowsDesktop::CreateVirtualDisplay(int width, int height, std::string* er
   }
   if (error) *error = backend_refreshed ? "virtual_display_not_visible"
                                        : "virtual_display_backend_refresh_failed";
+  // A failed topology refresh must not strand the elevated VDD owner. The
+  // owner is session-scoped, so release only a display acquired by this
+  // request and preserve an already-active display owned by the session.
+  if (!already_owned) {
+    virtual_display_.Release();
+    if (virtual_display_.NeedsRelease())
+      LOG_WARN("MAO VDD: failed create cleanup left the owner active");
+  }
   LOG_WARN("MAO VDD: virtual display was not visible after bounded topology refresh");
   return false;
 }

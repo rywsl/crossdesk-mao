@@ -16,6 +16,8 @@ class DisplayTopologyRefreshTest(unittest.TestCase):
         self.assertIn("std::chrono::milliseconds(200)", create)
         self.assertIn("virtual_display_backend_refresh_failed", create)
         self.assertIn("item.kind == \"virtual\"", create)
+        self.assertIn("virtual_display_.Release();", create)
+        self.assertIn("failed create cleanup left the owner active", create)
 
     def test_vdd_destroy_releases_owned_device_and_waits_for_topology_removal(self):
         display = (ROOT / "apps/mao/display_desktop.cpp").read_text(encoding="utf8")
