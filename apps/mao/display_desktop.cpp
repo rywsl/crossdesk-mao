@@ -302,6 +302,7 @@ void WindowsDesktop::RefreshDisplays() {
     frame_.clear();
     frame_width_ = 0;
     frame_height_ = 0;
+    encoded_cache_ = {};
   }
   frame_ready_.notify_all();
 }
@@ -326,6 +327,7 @@ bool WindowsDesktop::Select(const std::string& key) {
     frame_.clear();
     frame_width_ = 0;
     frame_height_ = 0;
+    encoded_cache_ = {};
   }
   frame_ready_.notify_all();
   return true;
@@ -345,6 +347,7 @@ void WindowsDesktop::RestoreDisplay(int index) {
     frame_.clear();
     frame_width_ = 0;
     frame_height_ = 0;
+    encoded_cache_ = {};
   }
   frame_ready_.notify_all();
 }
@@ -371,6 +374,8 @@ void WindowsDesktop::OnFrame(unsigned char* data, int size, int width, int heigh
     frame_ = std::move(converted);
     frame_width_ = width;
     frame_height_ = height;
+    ++frame_sequence_;
+    encoded_cache_ = {};
   }
   frame_ready_.notify_all();
 }
@@ -395,23 +400,44 @@ Json WindowsDesktop::Capture(int target_width, int target_height) {
       frame_.clear();
       frame_width_ = 0;
       frame_height_ = 0;
+      encoded_cache_ = {};
     }
   }
   std::vector<unsigned char> source;
   int source_width = 0;
   int source_height = 0;
+  std::uint64_t source_sequence = 0;
   std::unique_lock lock(mutex_);
   if (!frame_ready_.wait_for(lock, std::chrono::seconds(3), [&] { return !frame_.empty(); }))
     throw std::runtime_error("capture_timeout");
   source_width = frame_width_;
   source_height = frame_height_;
+  source_sequence = frame_sequence_;
+  const bool has_target = target_width > 0 && target_height > 0;
+  const int requested_width = has_target ? target_width : source_width;
+  const int requested_height = has_target ? target_height : source_height;
+  if (encoded_cache_.sequence == source_sequence &&
+      encoded_cache_.width == requested_width &&
+      encoded_cache_.height == requested_height && !encoded_cache_.pixels.empty()) {
+    auto pixels = encoded_cache_.pixels;
+    lock.unlock();
+    return {{"width", requested_width}, {"height", requested_height},
+            {"format", "bgrx32"}, {"pixels", std::move(pixels)}};
+  }
   source = frame_;
   lock.unlock();
 
   if (target_width <= 0 || target_height <= 0 ||
       (target_width == source_width && target_height == source_height)) {
+    auto encoded = Base64(source.data(), source.size());
+    {
+      std::lock_guard cache_lock(mutex_);
+      if (frame_sequence_ == source_sequence) {
+        encoded_cache_ = {source_sequence, source_width, source_height, encoded};
+      }
+    }
     return {{"width", source_width}, {"height", source_height}, {"format", "bgrx32"},
-            {"pixels", Base64(source.data(), source.size())}};
+            {"pixels", std::move(encoded)}};
   }
   if (target_width < 1 || target_height < 1 ||
       static_cast<std::size_t>(target_width) * static_cast<std::size_t>(target_height) > 16'777'216)
@@ -421,8 +447,15 @@ Json WindowsDesktop::Capture(int target_width, int target_height) {
                         scaled.data(), target_width * 4, target_width, target_height,
                         libyuv::kFilterBilinear) != 0)
     throw std::runtime_error("capture_scale_failed");
+  auto encoded = Base64(scaled.data(), scaled.size());
+  {
+    std::lock_guard cache_lock(mutex_);
+    if (frame_sequence_ == source_sequence) {
+      encoded_cache_ = {source_sequence, target_width, target_height, encoded};
+    }
+  }
   return {{"width", target_width}, {"height", target_height}, {"format", "bgrx32"},
-          {"pixels", Base64(scaled.data(), scaled.size())}};
+          {"pixels", std::move(encoded)}};
 }
 
 Json WindowsDesktop::Preview(const std::string& key) {
@@ -451,6 +484,7 @@ Json WindowsDesktop::Preview(const std::string& key) {
         frame_.clear();
         frame_width_ = 0;
         frame_height_ = 0;
+        encoded_cache_ = {};
       }
       frame_ready_.notify_all();
       if (std::chrono::steady_clock::now() >= deadline)
@@ -469,6 +503,7 @@ Json WindowsDesktop::Preview(const std::string& key) {
       frame_.clear();
       frame_width_ = 0;
       frame_height_ = 0;
+      encoded_cache_ = {};
     }
     return result;
   } catch (...) {
@@ -485,6 +520,7 @@ Json WindowsDesktop::Preview(const std::string& key) {
       frame_.clear();
       frame_width_ = 0;
       frame_height_ = 0;
+      encoded_cache_ = {};
     }
     throw;
   }
@@ -580,6 +616,7 @@ bool WindowsDesktop::DestroyVirtualDisplay(const std::string& key, std::string* 
     frame_.clear();
     frame_width_ = 0;
     frame_height_ = 0;
+    encoded_cache_ = {};
   }
   frame_ready_.notify_all();
   if (running_) {
@@ -665,6 +702,7 @@ void WindowsDesktop::Pause() {
   frame_.clear();
   frame_width_ = 0;
   frame_height_ = 0;
+  encoded_cache_ = {};
 }
 
 bool WindowsDesktop::Current() const {

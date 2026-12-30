@@ -102,6 +102,16 @@ class WindowsDesktop {
   std::vector<unsigned char> frame_;
   int frame_width_ = 0;
   int frame_height_ = 0;
+  // The capture ABI is synchronous, but repeated requests can observe the
+  // same native frame while the display is idle. Cache the encoded projection
+  // for that frame so the caller does not redo scaling and base64 work.
+  std::uint64_t frame_sequence_ = 0;
+  struct EncodedCaptureCache {
+    std::uint64_t sequence = 0;
+    int width = 0;
+    int height = 0;
+    std::string pixels;
+  } encoded_cache_;
   bool initialized_ = false;
   bool running_ = false;
   bool physical_mouse_clip_saved_ = false;
