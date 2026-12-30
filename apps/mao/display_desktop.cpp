@@ -4,10 +4,12 @@
 #ifdef _WIN32
 
 #include <Windows.h>
+#include <wincrypt.h>
 
 #include <algorithm>
 #include <chrono>
 #include <iomanip>
+#include <limits>
 #include <sstream>
 #include <stdexcept>
 #include <thread>
@@ -83,6 +85,20 @@ std::string WindowsDesktop::DisplayKey(const DisplayInfo& display, std::size_t i
 }
 
 std::string WindowsDesktop::Base64(const unsigned char* data, std::size_t size) {
+#ifdef _WIN32
+  if (size > static_cast<std::size_t>(std::numeric_limits<DWORD>::max()))
+    throw std::runtime_error("capture_size_invalid");
+  DWORD length = 0;
+  constexpr DWORD flags = CRYPT_STRING_BASE64 | CRYPT_STRING_NOCRLF;
+  if (!CryptBinaryToStringA(data, static_cast<DWORD>(size), flags, nullptr, &length) || !length)
+    throw std::runtime_error("capture_encode_failed");
+  std::string result(length, '\0');
+  if (!CryptBinaryToStringA(data, static_cast<DWORD>(size), flags, result.data(), &length))
+    throw std::runtime_error("capture_encode_failed");
+  result.resize(length);
+  if (!result.empty() && result.back() == '\0') result.pop_back();
+  return result;
+#else
   static constexpr char alphabet[] =
       "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
   std::string result;
@@ -97,6 +113,7 @@ std::string WindowsDesktop::Base64(const unsigned char* data, std::size_t size) 
     result.push_back(i + 2 < size ? alphabet[c & 63] : '=');
   }
   return result;
+#endif
 }
 
 WindowsDesktop::WindowsDesktop(std::string session_key)
