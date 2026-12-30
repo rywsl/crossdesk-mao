@@ -1,8 +1,79 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "../src/platform/windows/input/mouse/virtual_launch.h"
+#include "../src/platform/windows/input/mouse/virtual_window_input.h"
+#include "../src/platform/windows/input/mouse/virtual_caption_drag.h"
 #include "../src/platform/windows/input/mouse/taskbar_action.h"
 #include "../src/platform/windows/virtual_display/vdd_display.h"
+#include <array>
+#include <climits>
 #include <iostream>
+#include <string_view>
+
+namespace {
+// Do not emit raw class strings. Unknown classes can be application-defined.
+const char* WindowKind(HWND window) {
+  wchar_t name[128]{};
+  if (!GetClassNameW(window, name, ARRAYSIZE(name))) return "unavailable";
+  const std::wstring_view kind(name);
+  if (kind == L"CASCADIA_HOSTING_WINDOW_CLASS") return "terminal";
+  if (kind == L"DRAG_BAR_WINDOW_CLASS" || kind == L"CASCADIA_DRAG_BAR_WINDOW_CLASS") return "drag_bar";
+  if (kind == L"Windows.UI.Composition.DesktopWindowContentBridge") return "desktop_bridge";
+  if (kind == L"Microsoft.UI.Content.DesktopChildSiteBridge") return "child_bridge";
+  if (kind == L"Windows.UI.Input.InputSite.WindowClass") return "windows_input_site";
+  if (kind == L"Microsoft.UI.Input.InputSite.WindowClass") return "microsoft_input_site";
+  if (kind == L"InputSiteWindowClass") return "input_site";
+  if (kind == L"Windows.UI.Core.CoreWindow") return "core_window";
+  if (kind == L"ConsoleWindowClass") return "console";
+  return "other";
+}
+
+// All node and thread numbers are local to this one diagnostic snapshot.
+struct TerminalTree {
+  std::array<HWND,64> nodes{};
+  std::array<DWORD,64> threads{};
+  size_t count = 0;
+  bool truncated = false;
+
+  size_t Index(HWND window) const {
+    for (size_t i = 0; i < count; ++i)
+      if (nodes[i] == window) return i + 1;
+    return 0;
+  }
+  static BOOL CALLBACK Append(HWND window, LPARAM param) {
+    auto& tree = *reinterpret_cast<TerminalTree*>(param);
+    if (tree.Index(window)) return TRUE;
+    if (tree.count == tree.nodes.size()) {
+      tree.truncated = true;
+      return FALSE;
+    }
+    tree.nodes[tree.count++] = window;
+    return TRUE;
+  }
+  size_t ThreadIndex(DWORD thread) {
+    for (size_t i = 0; i < count; ++i) {
+      if (!threads[i]) threads[i] = thread;
+      if (threads[i] == thread) return i + 1;
+    }
+    return 0;
+  }
+};
+
+void PrintHitTest(HWND window, POINT point) {
+  if (point.x < SHRT_MIN || point.x > SHRT_MAX || point.y < SHRT_MIN || point.y > SHRT_MAX) {
+    std::cout << "out_of_range";
+    return;
+  }
+  DWORD_PTR result{};
+  if (!SendMessageTimeoutW(window, WM_NCHITTEST, 0, MAKELPARAM(point.x, point.y),
+                           SMTO_ABORTIFHUNG | SMTO_BLOCK | SMTO_ERRORONEXIT, 40, &result)) {
+    std::cout << "unavailable";
+    return;
+  }
+  const auto code = static_cast<LRESULT>(result);
+  if (code >= HTERROR && code <= HTHELP) std::cout << code;
+  else std::cout << "other";
+}
+}  // namespace
 
 // Optional read-only acceptance on the named virtual display. Do not access
 // terminal text, window titles or commands. Never launch, activate or move.
@@ -15,12 +86,14 @@ static int ProbeTerminal(const std::wstring& display, POINT point) {
   target.cbSize = sizeof(target);
   if (!dpi.active() || !monitor || !GetMonitorInfoW(monitor, &target) ||
       display != target.szDevice || !IsVddDisplayDevice(display)) return 30;
-  const auto root = GetAncestor(WindowFromPhysicalPoint(point), GA_ROOT);
+  const auto hit = WindowFromPhysicalPoint(point);
+  const auto root = GetAncestor(hit, GA_ROOT);
   DWORD pid{};
   WINDOWINFO info{sizeof(info)};
   if (!root || !IsAppWindow(root, info) || !GetWindowThreadProcessId(root, &pid)) return 31;
   shell_launch::detail::Handle process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid));
   if (!process || !SameLogin(process.get()) || !IsTerminal(root, process.get())) return 32;
+  if (MonitorFromWindow(root, MONITOR_DEFAULTTONULL) != monitor) return 33;
   auto rect = [](RECT r) {
     std::cout << r.left << "," << r.top << ".." << r.right << "," << r.bottom;
   };
@@ -28,7 +101,59 @@ static int ProbeTerminal(const std::wstring& display, POINT point) {
   rect(target.rcWork);
   std::cout << " window=";
   rect(info.rcWindow);
-  std::cout << "\n";
+  TerminalTree tree;
+  tree.nodes[tree.count++] = root;
+  if (hit != root) tree.nodes[tree.count++] = hit;
+  EnumChildWindows(root, TerminalTree::Append, reinterpret_cast<LPARAM>(&tree));
+  DWORD hit_pid{};
+  const auto hit_thread = GetWindowThreadProcessId(hit, &hit_pid);
+  const auto root_thread = GetWindowThreadProcessId(root, nullptr);
+  std::cout << " point=" << point.x << "," << point.y
+            << " root=1 hit=" << tree.Index(hit) << " child=" << (hit != root)
+            << " same_process=" << (hit_pid == pid)
+            << " same_thread=" << (hit_thread == root_thread)
+            << " nodes=" << tree.count << " truncated=" << tree.truncated << "\n";
+  for (size_t i = 0; i < tree.count; ++i) {
+    const auto window = tree.nodes[i];
+    DWORD node_pid{};
+    const auto thread = GetWindowThreadProcessId(window, &node_pid);
+    WINDOWINFO node{sizeof(node)};
+    if (!thread || node_pid != pid || GetAncestor(window, GA_ROOT) != root ||
+        !GetWindowInfo(window, &node)) {
+      std::cout << "node=" << i+1 << " skipped=1\n";
+      continue;
+    }
+    GUITHREADINFO gui{sizeof(gui)};
+    const bool known = GetGUIThreadInfo(thread, &gui) != FALSE;
+    const bool visible = IsWindowVisible(window) != FALSE;
+    const bool contains = PtInRect(&node.rcWindow, point) != FALSE;
+    std::cout << "node=" << i+1
+              << " parent=" << (window == root ? 0 : tree.Index(GetAncestor(window, GA_PARENT)))
+              << " class=" << WindowKind(window) << " thread=" << tree.ThreadIndex(thread)
+              << " gui_known=" << known << " focused=" << (known && gui.hwndFocus == window)
+              << " active=" << (known && gui.hwndActive == window)
+              << " visible=" << visible << " enabled=" << !!IsWindowEnabled(window)
+              << " contains=" << contains << " rect=";
+    rect(node.rcWindow);
+    std::cout << " client=";
+    rect(node.rcClient);
+    std::cout << " nchittest=";
+    // Limit synchronous queries to the verified root and actual point target.
+    if ((window == root || window == hit) && visible && contains &&
+        WindowFromPhysicalPoint(point) == hit && MonitorFromPoint(point, MONITOR_DEFAULTTONULL) == monitor &&
+        GetWindowThreadProcessId(window, &node_pid) == thread && node_pid == pid &&
+        GetAncestor(window, GA_ROOT) == root)
+      PrintHitTest(window, point);
+    else std::cout << "skipped";
+    std::cout << "\n";
+  }
+  // Check the exact production routing gates, without posting any input.
+  const auto site = window_input::KeyboardSite(root, hit, pid, monitor, target.rcMonitor);
+  VirtualCaptionDrag drag;
+  const bool eligible = drag.Begin(hit, root, monitor, target.rcMonitor, point, true);
+  drag.Cancel();
+  std::cout << "keyboard_site=" << tree.Index(site) << " caption_drag=" << eligible << "\n";
+  if (!site || !tree.Index(site)) return 42;
   return Contains(target.rcWork, info.rcWindow) ? 0 : 33;
 }
 

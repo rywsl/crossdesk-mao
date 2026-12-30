@@ -174,7 +174,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for target in shell_launch_test virtual_launch_test taskbar_action_test windows_mouse_controller_safety_test; do
+          for target in shell_launch_test virtual_launch_test virtual_caption_drag_test taskbar_action_test windows_mouse_controller_safety_test; do
             xmake build "$target"
             xmake run "$target"
           done

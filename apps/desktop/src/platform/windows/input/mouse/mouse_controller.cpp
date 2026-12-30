@@ -20,6 +20,8 @@
 #include "screen_capturer/display_label.h"
 #include "taskbar_action.h"
 #include "virtual_launch.h"
+#include "virtual_caption_drag.h"
+#include "virtual_window_input.h"
 
 namespace crossdesk {
 
@@ -336,6 +338,8 @@ bool PlatformMouseController::InjectTouch(const std::vector<TouchContact>& frame
 
 struct PlatformMouseController::ClickState {
   TaskbarAction taskbar;
+  VirtualCaptionDrag caption;
+  bool caption_owned = false;
   DisplayAction menu{DisplayAction::Kind::popup};
   virtual_launch::Placement placement{[](const char* status) {
     LOG_INFO("Virtual display window placement: {}", status);
@@ -348,6 +352,8 @@ struct PlatformMouseController::ClickState {
   unsigned button = 0;
 
   void Cancel() {
+    caption.Cancel();
+    caption_owned = false;
     taskbar.Cancel();
     menu.Cancel();
     pending = nullptr;
@@ -362,6 +368,7 @@ PlatformMouseController::PlatformMouseController() : clicks_(std::make_unique<Cl
 PlatformMouseController::~PlatformMouseController() { Destroy(); }
 
 void PlatformMouseController::SetVirtualLaunchDisplay(int index) {
+  if (index < 0) clicks_->caption.Cancel();
   clicks_->placement.Enable(index);
 }
 
@@ -415,7 +422,7 @@ struct PlatformMouseController::WindowRoute {
     return ContainsDisplayHit(target.bounds, area, target.hit.x, target.hit.y);
   }
 
-  bool Current(const WindowTarget& target) const {
+  bool SameTarget(const WindowTarget& target) const {
     MONITORINFOEXW monitor{};
     monitor.cbSize = sizeof(monitor);
     DWORD pid = 0;
@@ -426,11 +433,20 @@ struct PlatformMouseController::WindowRoute {
                      display->left != target.bounds.left || display->top != target.bounds.top ||
                      display->right != target.bounds.right || display->bottom != target.bounds.bottom)) ||
         MonitorFromPoint(target.hit, MONITOR_DEFAULTTONULL) != target.monitor ||
-        !OnOutput(target.window, target) || !OnOutput(target.root, target) ||
         IsIconic(target.root) || GetAncestor(target.window, GA_ROOT) != target.root ||
         GetWindowThreadProcessId(target.window, &pid) != target.thread || pid != target.pid ||
         GetClassLongPtrW(target.window, GCW_ATOM) != target.window_class) return false;
     return true;
+  }
+
+  bool Current(const WindowTarget& target) const {
+    if (!SameTarget(target)) return false;
+    // The window can already be far from the original down point. An
+    // in-progress move is fenced by the grabbed HWND and output instead.
+    if (clicks && clicks->caption_owned)
+      return display && clicks->placement.Enabled() &&
+             clicks->caption.Matches(target.window, target.root, target.monitor, target.bounds);
+    return OnOutput(target.window, target) && OnOutput(target.root, target);
   }
 
   std::optional<WindowTarget> Hit(POINT point) const {
@@ -465,6 +481,16 @@ struct PlatformMouseController::WindowRoute {
   bool Post(const WindowTarget& target, MouseMessage action, POINT position,
             unsigned pressed, unsigned button, int delta) const {
     if (!Current(target) || !PtInRect(&target.bounds, position)) return false;
+    if (clicks && clicks->caption_owned) {
+      // The caption owns this pair. Even a failed move must not deliver a
+      // stray release to a window underneath or start the system move loop.
+      const bool up = action == MouseMessage::up && button == 0;
+      if (action == MouseMessage::move || up) {
+        if (!clicks->caption.Update(position, up)) clicks->rejected = true;
+        if (up) clicks->caption_owned = false;
+      }
+      return true;
+    }
     // A paired UIA gesture belongs to one precise button or menu item.
     // A rejected release must not be retried as a window message.
     if (clicks && clicks->pending) {
@@ -514,6 +540,15 @@ struct PlatformMouseController::WindowRoute {
         }
         // Never let a failed lookup activate an existing physical instance.
         if (virtual_apps && taskbar) return false;
+        if (virtual_apps && !popup) {
+          window_input::Raise(target.root, target.pid, target.monitor, target.bounds);
+          if (clicks->caption.Begin(target.window, target.root, target.monitor,
+                                    target.bounds, position, true)) {
+            clicks->caption_owned = true;
+            clicks->last.reset();
+            return true;
+          }
+        }
       }
     }
     if (action == MouseMessage::leave)
@@ -792,11 +827,17 @@ void* PlatformMouseController::IndependentKeyboardTarget(int display_index, bool
     // Restore only the verified opener after the menu disappears.
     if (clicked->popup && anchored && !clicked_menu) clicked = anchor;
   }
-  if (!route.Current(*clicked)) return nullptr;
   // Recheck an unclicked hover against the current z-order. Never redirect
   // keystrokes to whichever window replaced the original target.
   if (!independent_mouse_.clicked() && WindowFromPhysicalPoint(clicked->hit) != clicked->window)
     return nullptr;
+  // A drag changes geometry without changing which app was clicked.
+  // XAML keyboard sites have no hit rectangle, unlike ordinary child controls.
+  if (!route.SameTarget(*clicked)) return nullptr;
+  if (auto site = window_input::KeyboardSite(clicked->root, clicked->window, clicked->pid,
+                                             clicked->monitor, clicked->bounds))
+    return site;
+  if (!route.Current(*clicked)) return nullptr;
   GUITHREADINFO gui{};
   gui.cbSize = sizeof(gui);
   if (GetGUIThreadInfo(clicked->thread, &gui) && gui.hwndFocus &&

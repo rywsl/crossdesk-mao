@@ -265,15 +265,27 @@ function setup_targets()
         add_files("apps/desktop/tests/windows_mouse_controller_safety_test.cpp")
 
     if is_os("windows") then
-        for _, name in ipairs({"shell_launch_test", "virtual_launch_test"}) do
+        for _, name in ipairs({"shell_launch_test", "virtual_launch_test", "virtual_caption_drag_test"}) do
             target(name)
                 set_kind("binary")
                 set_default(false)
                 set_languages("c++20")
                 add_files("apps/desktop/tests/" .. name .. ".cpp")
-                if name == "virtual_launch_test" then add_deps("windows_virtual_display") end
+                if name ~= "shell_launch_test" then add_deps("windows_virtual_display") end
                 add_syslinks("user32", "shell32", "ole32", "uuid", "advapi32", "dwmapi")
         end
+
+        -- Hidden XAML Island acceptance needs an interactive Windows runtime.
+        target("virtual_xaml_input_test")
+            set_kind("binary")
+            set_default(false)
+            set_languages("c++20")
+            add_files("apps/desktop/tests/virtual_xaml_input_test.cpp")
+            add_syslinks("user32", "ole32", "windowsapp", "advapi32", "dwmapi")
+            add_cxflags("/EHsc", {force = true})
+            add_ldflags("/MANIFEST:EMBED",
+                "/MANIFESTINPUT:" .. path.absolute("apps/desktop/tests/virtual_xaml_input_test.manifest"),
+                {force = true})
 
         target("taskbar_action_test")
             set_kind("binary")
@@ -561,6 +573,7 @@ function setup_targets()
 
     target("device_controller")
         set_kind("object")
+        if is_os("windows") then add_deps("windows_virtual_display") end
         add_deps("rd_log", "desktop_common", "crossdesk_wire")
         add_includedirs("apps/desktop/src/device_controller", {public = true})
         add_includedirs("apps/desktop/src/platform/common/input")
