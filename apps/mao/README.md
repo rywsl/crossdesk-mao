@@ -251,6 +251,16 @@ child process. Explorer handles unrelated launches, so its children alone
 cannot establish ownership. Its Display and Personalize commands have a
 known Settings target. Unknown shell extensions keep their native placement.
 
+For **Open in Terminal** on the virtual desktop, the DLL verifies Explorer
+and its accessibility provider. It recognizes the extension verb, or an
+exact supported Chinese or English label when Explorer assigns a temporary
+numeric ID. It invokes the original item once and never executes its label.
+A new Windows Terminal or Terminal Preview window must match both the
+package family and the window class. A running process can create that
+window. If the app only adds a tab, the existing window stays where it was.
+After an asynchronous move, the log distinguishes a queued request from
+a confirmed position or an unconfirmed timeout.
+
 Placement skips existing windows, ambiguous matches and active drags.
 It prefers an unoccupied area of the virtual work area and never requests
 focus. A new click, control handoff, changed topology or timeout cancels
@@ -262,8 +272,8 @@ For a WinUI or classic popup, the DLL searches the raw accessibility tree
 of the popup under the virtual pointer. It can expand nested menu items
 on hover or click, including submenus in a separate window. Hover never
 invokes a leaf. A click rechecks the monitor, owner, process, thread, item
-bounds and runtime ID before executing one available action. No menu text,
-application names or fixed item positions are needed.
+bounds and runtime ID before executing one available action. Menu positions
+and transient command numbers never determine which program to launch.
 
 The keyboard follows the visible menu opened at the context click or the
 related submenu at the current pointer. WinUI can send its keys through
@@ -293,6 +303,14 @@ secondary taskbar button, then create a same-process window and a child
 process from its context menu. Confirm each new window is visible in the
 virtual work area and the original window retains its bounds. End control
 and confirm the same virtual display remains viewable.
+
+Repeat with the real desktop **Open in Terminal** command before and after
+a Terminal window exists. Check the projection and run the built
+`virtual_launch_test.exe --probe-terminal DISPLAYn x y` with a physical pixel
+inside the visible window on that virtual display. The probe verifies its
+identity and bounds without reading terminal contents or sending input.
+Compare the first window's geometry before and after the second launch.
+Record a tab-only result separately from a successful new-window test.
 
 The Windows DLL advertises `displayEvents: true` in its bind reply. Clients
 must check the capability before allowing virtual-display input. The DLL
