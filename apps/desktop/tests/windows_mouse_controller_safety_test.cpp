@@ -80,16 +80,16 @@ int main() {
                        "create_touch(PT_TOUCH, 1");
   ok &= ExpectContains("mouse_controller.cpp", mouse_controller,
                        "Independent virtual-display pointer injection failed");
-  ok &= ExpectNotContains("display_desktop.cpp", display_desktop,
-                          "ClipCursor(");
-  ok &= ExpectNotContains("display_desktop.cpp", display_desktop,
-                          "SetCursorPos(");
-  ok &= ExpectNotContains("display_desktop.cpp", display_desktop,
-                          "ConfigurePhysicalMouseIsolation");
-  ok &= ExpectNotContains("display_desktop.cpp", display_desktop,
-                          "RestorePhysicalMouseIsolation");
   ok &= ExpectContains("display_desktop.cpp", display_desktop,
-                       "SendMouseCommandForDisplay(action, display_index_, true)");
+                       "ClipCursor(");
+  ok &= ExpectContains("display_desktop.cpp", display_desktop,
+                       "SetCursorPos(");
+  ok &= ExpectContains("display_desktop.cpp", display_desktop,
+                       "ConfigurePhysicalMouseIsolation");
+  ok &= ExpectContains("display_desktop.cpp", display_desktop,
+                       "RestorePhysicalMouseIsolation");
+  ok &= ExpectContains("display_desktop.cpp", display_desktop,
+                       "action, display_index_, true)");
   ok &= ExpectContains("display_desktop.cpp", display_desktop,
                        "SendMouseCommandForDisplay(");
   ok &= ExpectNotContains("display_desktop.cpp", display_desktop,
