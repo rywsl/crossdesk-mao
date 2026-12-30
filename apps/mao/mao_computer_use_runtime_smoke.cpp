@@ -62,6 +62,42 @@ bool CheckVirtualKeyboard() {
       !keyboard.Release(resolve, post) || !keyboard.Release(resolve, post) ||
       sent.size() != 7 || sent.back().type != WM_KEYUP ||
       sent.back().target != first || sent.back().code != VK_CONTROL) return false;
+  // A menu often disappears before the browser emits its paired keyup.
+  // Exercise both a return to the editor and a transition to a submenu.
+  using Destination = VirtualKeyboard::Destination;
+  Destination destination{second, true};
+  auto selected = [&] { return destination; };
+  auto menu_key = [&](UINT key, bool down) {
+    return keyboard.Key(key, down, 0, false, selected, post);
+  };
+  sent.clear();
+  if (menu_key(VK_ESCAPE, true) != Result::sent) return false;
+  destination = {first, false};
+  if (menu_key(VK_ESCAPE, false) != Result::sent || sent.size() != 1 ||
+      sent[0].target != second || sent[0].type != WM_KEYDOWN ||
+      menu_key(VK_ESCAPE, false) != Result::unavailable) return false;
+
+  destination = {second, true};
+  if (menu_key(VK_RIGHT, true) != Result::sent) return false;
+  destination = {first, true};
+  if (menu_key(VK_DOWN, true) != Result::sent ||
+      menu_key(VK_RIGHT, true) != Result::unavailable ||
+      menu_key(VK_RIGHT, false) != Result::sent ||
+      menu_key(VK_DOWN, false) != Result::sent || sent.size() != 4 ||
+      sent[2].target != first || sent[3].target != first ||
+      sent[3].type != WM_KEYUP || sent[3].code != VK_DOWN) return false;
+
+  if (keyboard.Text("a", selected, post) != Result::sent ||
+      sent.back().target != first || sent.back().type != WM_CHAR ||
+      menu_key(VK_RETURN, true) != Result::sent) return false;
+  destination = {};
+  if (menu_key(VK_RETURN, false) != Result::sent || sent.size() != 6) return false;
+
+  destination = {first, true};
+  if (menu_key(VK_CONTROL, true) != Result::sent) return false;
+  destination = {first, false};  // Even a recycled HWND is a different route.
+  if (!keyboard.Release(selected, post) || sent.size() != 7 ||
+      menu_key(VK_CONTROL, false) != Result::unavailable) return false;
   return true;
 }
 #endif

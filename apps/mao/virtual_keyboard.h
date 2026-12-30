@@ -3,6 +3,7 @@
 
 #include <windows.h>
 
+#include <bitset>
 #include <cstdint>
 #include <map>
 #include <string>
@@ -17,17 +18,38 @@ class VirtualKeyboard {
  public:
   enum class Result { sent, unavailable, partial };
 
+  struct Destination {
+    HWND window;
+    bool popup;
+
+    // Existing display adapters return HWND directly.
+    Destination(HWND target = nullptr, bool is_popup = false)
+        : window(target), popup(is_popup) {}
+    bool operator!=(const Destination& other) const {
+      return window != other.window || popup != other.popup;
+    }
+  };
+
   template <class Resolve, class Post>
   Result Key(UINT key, bool down, std::uint32_t scan, bool extended,
              Resolve resolve, Post post) {
-    const auto existing = pressed_.find(key);
-    const bool repeat = existing != pressed_.end();
-    if (!key || key > 254 || key == VK_LWIN || key == VK_RWIN || key == VK_PACKET ||
-        (!down && !repeat) || (down && !repeat && pressed_.size() >= 32))
+    if (!key || key > 254 || key == VK_LWIN || key == VK_RWIN || key == VK_PACKET)
       return Result::unavailable;
 
-    HWND target = resolve();
-    if (!target || (owner_ && owner_ != target)) {
+    const Destination target = resolve();
+    // Enter/Escape can close a menu on keydown. The matching keyup belongs
+    // to the vanished menu, never the newly exposed editor or submenu.
+    if (owner_.popup && owner_ != target) RetirePopup();
+    if (retired_.test(key)) {
+      if (down) return Result::unavailable;
+      retired_.reset(key);
+      return Result::sent;
+    }
+    const auto existing = pressed_.find(key);
+    const bool repeat = existing != pressed_.end();
+    if ((!down && !repeat) || (down && !repeat && pressed_.size() >= 32))
+      return Result::unavailable;
+    if (!target.window || (owner_.window && owner_ != target)) {
       Reset();
       return Result::unavailable;
     }
@@ -40,7 +62,7 @@ class VirtualKeyboard {
     }
     DWORD bits = repeat ? existing->second : (1u | ((scan & 255) << 16) |
                                                (extended ? 1u << 24 : 0));
-    if (!post(target, down ? WM_KEYDOWN : WM_KEYUP, key,
+    if (!post(target.window, down ? WM_KEYDOWN : WM_KEYUP, key,
               bits | (down ? (repeat ? 0x40000000u : 0u) : 0xc0000000u)))
       return Result::unavailable;
     if (down) {
@@ -62,13 +84,14 @@ class VirtualKeyboard {
                                          static_cast<int>(utf8.size()), text.data(),
                                          static_cast<int>(text.size()));
     if (!count) return Result::unavailable;
-    HWND target = resolve();
-    if (!target || (owner_ && owner_ != target)) {
-      Reset();
+    const Destination target = resolve();
+    if (!target.window || (owner_.window && owner_ != target)) {
+      if (owner_.popup) RetirePopup();
+      else Reset();
       return Result::unavailable;
     }
     for (int i = 0; i < count; ++i) {
-      if ((i && resolve() != target) || !post(target, WM_CHAR, text[i], 1))
+      if ((i && target != resolve()) || !post(target.window, WM_CHAR, text[i], 1))
         return i ? Result::partial : Result::unavailable;
     }
     return Result::sent;
@@ -78,19 +101,30 @@ class VirtualKeyboard {
   bool Release(Resolve resolve, Post post) {
     bool released = true;
     for (const auto& [key, bits] : pressed_) {
-      if (!owner_ || resolve() != owner_ ||
-          !post(owner_, WM_KEYUP, key, bits | 0xc0000000u)) released = false;
+      if (!owner_.window || owner_ != resolve()) {
+        if (!owner_.popup) released = false;
+        break;
+      }
+      if (!post(owner_.window, WM_KEYUP, key, bits | 0xc0000000u)) released = false;
     }
+    retired_.reset();
     Reset();
     return released;
   }
 
  private:
+  void RetirePopup() {
+    // Keep tombstones for held modifiers and auto-repeat until their actual
+    // up events arrive. A submenu can already be handling different keys.
+    for (const auto& entry : pressed_) retired_.set(entry.first);
+    Reset();
+  }
   void Reset() {
-    owner_ = nullptr;
+    owner_ = {};
     pressed_.clear();
   }
-  HWND owner_ = nullptr;
+  Destination owner_;
+  std::bitset<256> retired_;
   std::map<UINT, DWORD> pressed_;
 };
 
