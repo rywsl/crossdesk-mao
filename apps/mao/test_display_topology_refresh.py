@@ -29,6 +29,8 @@ class DisplayTopologyRefreshTest(unittest.TestCase):
         self.assertIn("idle GDI enumerator", destroy)
         self.assertIn("virtual_display_not_removed", destroy)
         self.assertIn('item.kind == "virtual"', destroy)
+        self.assertIn("Do not force TARGET_PREFERRED_MODE here", destroy)
+        self.assertNotIn("RestoreAttachedPhysicalDisplayModes", destroy)
 
     def test_virtual_display_key_is_stable_across_host_enumeration_order(self):
         display = (ROOT / "apps/mao/display_desktop.cpp").read_text(encoding="utf8")

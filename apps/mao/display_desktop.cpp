@@ -583,6 +583,11 @@ bool WindowsDesktop::DestroyVirtualDisplay(const std::string& key, std::string* 
       const auto still_present = std::any_of(displays_.begin(), displays_.end(),
                                              [](const auto& item) { return item.kind == "virtual"; });
       if (!still_present) {
+        // An MAO-created VDD is independent from the physical topology. Once
+        // its PnP node is gone, Windows owns the physical display state again.
+        // Do not force TARGET_PREFERRED_MODE here. That legacy recovery path
+        // changes the user's active resolution and can omit the current
+        // refresh timing, which makes windows visibly stretch on close.
         SetCaptureFrameRate(kDesktopWatchFrameRate);
         return true;
       }
