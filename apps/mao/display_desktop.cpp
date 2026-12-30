@@ -375,7 +375,7 @@ void WindowsDesktop::OnFrame(unsigned char* data, int size, int width, int heigh
   frame_ready_.notify_all();
 }
 
-Json WindowsDesktop::Capture() {
+Json WindowsDesktop::Capture(int target_width, int target_height) {
   if (display_index_ < 0) throw std::runtime_error("DISPLAY_SELECTION_REQUIRED");
   if (!running_) {
     if (capturer_->Start(true) != 0) throw std::runtime_error("SCREEN_CAPTURE_PERMISSION_REQUIRED");
@@ -397,13 +397,32 @@ Json WindowsDesktop::Capture() {
       frame_height_ = 0;
     }
   }
+  std::vector<unsigned char> source;
+  int source_width = 0;
+  int source_height = 0;
   std::unique_lock lock(mutex_);
   if (!frame_ready_.wait_for(lock, std::chrono::seconds(3), [&] { return !frame_.empty(); }))
     throw std::runtime_error("capture_timeout");
-  const auto width = frame_width_;
-  const auto height = frame_height_;
-  return {{"width", width}, {"height", height}, {"format", "bgrx32"},
-          {"pixels", Base64(frame_.data(), frame_.size())}};
+  source_width = frame_width_;
+  source_height = frame_height_;
+  source = frame_;
+  lock.unlock();
+
+  if (target_width <= 0 || target_height <= 0 ||
+      (target_width == source_width && target_height == source_height)) {
+    return {{"width", source_width}, {"height", source_height}, {"format", "bgrx32"},
+            {"pixels", Base64(source.data(), source.size())}};
+  }
+  if (target_width < 1 || target_height < 1 ||
+      static_cast<std::size_t>(target_width) * static_cast<std::size_t>(target_height) > 16'777'216)
+    throw std::runtime_error("capture_target_size_invalid");
+  std::vector<unsigned char> scaled(static_cast<std::size_t>(target_width) * target_height * 4);
+  if (libyuv::ARGBScale(source.data(), source_width * 4, source_width, source_height,
+                        scaled.data(), target_width * 4, target_width, target_height,
+                        libyuv::kFilterBilinear) != 0)
+    throw std::runtime_error("capture_scale_failed");
+  return {{"width", target_width}, {"height", target_height}, {"format", "bgrx32"},
+          {"pixels", Base64(scaled.data(), scaled.size())}};
 }
 
 Json WindowsDesktop::Preview(const std::string& key) {

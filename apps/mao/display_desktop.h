@@ -67,7 +67,9 @@ class WindowsDesktop {
   // Human Web takeover uses the browser's synthetic pointer. The MAO host
   // never clips or warps the user's system cursor.
   void SetHumanControl(bool active);
-  Json Capture();
+  // Capture the selected display. When target dimensions are provided, scale
+  // the native BGRX/ARGB frame before returning it to the caller.
+  Json Capture(int target_width = 0, int target_height = 0);
   bool Input(const RemoteAction& action);
   bool Release();
   void Pause();

@@ -193,7 +193,10 @@ struct Core {
     // POSIX binds to the display index supplied at creation time.
 #endif
     if (op == "capture") {
-      auto reply = Capture();
+      const int target_width = request.value("width", 0);
+      const int target_height = request.value("height", 0);
+      Require(target_width >= 0 && target_height >= 0, "capture_target_size_invalid");
+      auto reply = Capture(target_width, target_height);
       reply["frame"] = session_.Captured(Clock::now());
       return Base(reply);
     }
@@ -261,9 +264,9 @@ struct Core {
     }
   }
 
-  Json Capture() {
+  Json Capture(int target_width = 0, int target_height = 0) {
 #if defined(_WIN32)
-    return desktop_->Capture();
+    return desktop_->Capture(target_width, target_height);
 #else
     return desktop_->Capture();
 #endif
