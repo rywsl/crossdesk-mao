@@ -64,6 +64,9 @@ class MouseController : public DeviceController {
   // Only the platform implementation can resolve an independent click into
   // a currently valid, display-local keyboard destination.
   virtual void* IndependentKeyboardTarget(int, bool* = nullptr) { return nullptr; }
+  // Negative index disarms pending launch placement on a session boundary.
+  virtual void SetVirtualLaunchDisplay(int) {}
+  virtual void PollVirtualLaunch(int) {}
 };
 
 // Hooks for multi-event text injection, called synchronously by the input worker.

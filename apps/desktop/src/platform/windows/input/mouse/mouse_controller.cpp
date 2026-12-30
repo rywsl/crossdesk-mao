@@ -19,6 +19,7 @@
 #include "windows_thread_dpi.h"
 #include "screen_capturer/display_label.h"
 #include "taskbar_action.h"
+#include "virtual_launch.h"
 
 namespace crossdesk {
 
@@ -336,6 +337,9 @@ bool PlatformMouseController::InjectTouch(const std::vector<TouchContact>& frame
 struct PlatformMouseController::ClickState {
   TaskbarAction taskbar;
   DisplayAction menu{DisplayAction::Kind::popup};
+  virtual_launch::Placement placement{[](const char* status) {
+    LOG_INFO("Virtual display window placement: {}", status);
+  }};
   DisplayAction* pending = nullptr;
   std::optional<WindowTarget> anchor;
   bool rejected = false;
@@ -356,6 +360,14 @@ struct PlatformMouseController::ClickState {
 PlatformMouseController::PlatformMouseController() : clicks_(std::make_unique<ClickState>()) {}
 
 PlatformMouseController::~PlatformMouseController() { Destroy(); }
+
+void PlatformMouseController::SetVirtualLaunchDisplay(int index) {
+  clicks_->placement.Enable(index);
+}
+
+void PlatformMouseController::PollVirtualLaunch(int index) {
+  clicks_->placement.Poll(index);
+}
 
 void PlatformMouseController::ClearTouchTapHistory() {
   last_tap_.reset();
@@ -439,6 +451,17 @@ struct PlatformMouseController::WindowRoute {
     return target;
   }
 
+  // A custom context menu can be a private WS_POPUP, with no UIA MenuItem.
+  // Tie it to the actual right-click opener, not just the same process.
+  bool OwnedMenu(const WindowTarget& target) const {
+    if (!clicks || !clicks->anchor || !clicks->placement.Enabled()) return false;
+    const auto& opener = *clicks->anchor;
+    return target.root != opener.root && target.monitor == opener.monitor &&
+           target.pid == opener.pid && Current(opener) &&
+           (GetWindowLongPtrW(target.root, GWL_STYLE) & WS_POPUP) &&
+           GetAncestor(target.root, GA_ROOTOWNER) == opener.root;
+  }
+
   bool Post(const WindowTarget& target, MouseMessage action, POINT position,
             unsigned pressed, unsigned button, int delta) const {
     if (!Current(target) || !PtInRect(&target.bounds, position)) return false;
@@ -449,7 +472,19 @@ struct PlatformMouseController::WindowRoute {
       if (action == MouseMessage::up && button == 0) {
         clicks->pending = nullptr;
         if (!display) pending.Cancel();
-        else clicks->rejected = !pending.Finish(target.root, target.bounds, position);
+        else {
+          auto& placement = clicks->placement;
+          clicks->rejected = !pending.Finish(target.root, target.bounds, position,
+              [&](const std::wstring& id, bool launch) {
+                if (launch) {
+                  return TaskbarAction::IsTaskbar(target.root) &&
+                         placement.Open(target.root, target.monitor, target.bounds, id);
+                }
+                return placement.Menu(target.root, target.monitor, target.bounds,
+                                      BelongsToShell(target.root), id);
+              });
+          if (clicks->rejected) placement.Cancel();
+        }
         return true;
       }
       if (action == MouseMessage::move) {
@@ -463,15 +498,22 @@ struct PlatformMouseController::WindowRoute {
       if (action == MouseMessage::leave) clicks->menu.ClearHover();
       if (popup && action == MouseMessage::move && !pressed)
         clicks->menu.Hover(target.root, target.bounds, position);
-      if (action == MouseMessage::down && !popup) clicks->anchor.reset();
+      if (action == MouseMessage::down) {
+        clicks->placement.Cancel();
+        if (!popup && (button != 0 || !OwnedMenu(target))) clicks->anchor.reset();
+      }
       if (action == MouseMessage::down && button == 0 && pressed == 1) {
+        const bool virtual_apps = clicks->placement.Enabled();
+        const bool taskbar = !popup && TaskbarAction::IsTaskbar(target.root);
         auto& control = popup ? clicks->menu : clicks->taskbar;
-        if ((popup || TaskbarAction::IsTaskbar(target.root)) &&
-            control.Begin(target.root, target.bounds, position)) {
+        if ((popup || taskbar) &&
+            control.Begin(target.root, target.bounds, position, virtual_apps)) {
           clicks->pending = &control;
           clicks->last.reset();
           return true;
         }
+        // Never let a failed lookup activate an existing physical instance.
+        if (virtual_apps && taskbar) return false;
       }
     }
     if (action == MouseMessage::leave)
@@ -513,11 +555,15 @@ struct PlatformMouseController::WindowRoute {
     }
     if (position.x != static_cast<SHORT>(position.x) ||
         position.y != static_cast<SHORT>(position.y)) return false;
+    const bool observe = display && message == WM_LBUTTONUP && !pressed &&
+                         OwnedMenu(target) && !BelongsToShell(target.root);
+    if (observe) clicks->placement.Menu(target.root, target.monitor, target.bounds, false);
     if (PostMessageW(target.window, message, state, MAKELPARAM(position.x, position.y))) {
       if (clicks && display && action == MouseMessage::up && button == 1 &&
           !target.popup) clicks->anchor = target;
       return true;
     }
+    if (observe) clicks->placement.Cancel();
     if (action != MouseMessage::move)
       LOG_WARN("Display window rejected a pointer message: error={}", GetLastError());
     return false;

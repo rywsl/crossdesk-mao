@@ -190,6 +190,7 @@ void WindowsDesktop::SetCaptureFrameRate(int fps) {
 }
 
 void WindowsDesktop::SetHumanControl(bool) {
+  if (mouse_) mouse_->SetVirtualLaunchDisplay(-1);
   // Both writers use a synthetic pointer. Browser focus and takeover must
   // never resize the physical desktop boundary to the Web viewport.
 }
@@ -264,6 +265,7 @@ void WindowsDesktop::RestorePhysicalMouseIsolation() {
 void WindowsDesktop::RefreshDisplays() {
   std::string current_key;
   const int previous_index = display_index_;
+  const auto previous_revision = revision_;
   if (previous_index >= 0 && static_cast<std::size_t>(previous_index) < displays_.size())
     current_key = displays_[previous_index].key;
   RebuildDisplays();
@@ -276,6 +278,8 @@ void WindowsDesktop::RefreshDisplays() {
       }
     }
   }
+  if (mouse_ && (next_index != previous_index || previous_revision != revision_))
+    mouse_->SetVirtualLaunchDisplay(-1);
   if (next_index != previous_index) ReleaseVirtualKeys();
   if (next_index != previous_index && mouse_ &&
       mouse_->ReleasePressedButtons() != kAllMouseButtons)
@@ -303,6 +307,7 @@ bool WindowsDesktop::Select(const std::string& key) {
                                   [&](const auto& item) { return item.key == key; });
   if (found == displays_.end()) throw std::runtime_error("DISPLAY_NOT_FOUND");
   const auto index = static_cast<int>(std::distance(displays_.begin(), found));
+  if (display_index_ != index && mouse_) mouse_->SetVirtualLaunchDisplay(-1);
   if (display_index_ != index) ReleaseVirtualKeys();
   if (display_index_ != index && mouse_ &&
       mouse_->ReleasePressedButtons() != kAllMouseButtons)
@@ -326,6 +331,7 @@ bool WindowsDesktop::Select(const std::string& key) {
 }
 
 void WindowsDesktop::RestoreDisplay(int index) {
+  if (display_index_ != index && mouse_) mouse_->SetVirtualLaunchDisplay(-1);
   if (display_index_ != index) ReleaseVirtualKeys();
   if (display_index_ != index && mouse_ &&
       mouse_->ReleasePressedButtons() != kAllMouseButtons)
@@ -376,6 +382,7 @@ void WindowsDesktop::OnFrame(unsigned char* data, int size, int width, int heigh
 Json WindowsDesktop::Capture(int target_width, int target_height,
                              const CaptureBuffer* output) {
   if (display_index_ < 0) throw std::runtime_error("DISPLAY_SELECTION_REQUIRED");
+  if (mouse_) mouse_->PollVirtualLaunch(display_index_);
   if (!running_) {
     if (capturer_->Start(true) != 0) throw std::runtime_error("SCREEN_CAPTURE_PERMISSION_REQUIRED");
     running_ = true;
@@ -667,6 +674,9 @@ bool WindowsDesktop::Input(const RemoteAction& action) {
       return false;
     if (MouseButtonIndex(action.m.flag) >= 0 && !IsMouseButtonUp(action.m.flag))
       ReleaseVirtualKeys();
+    mouse_->SetVirtualLaunchDisplay(
+        static_cast<std::size_t>(display_index_) < displays_.size() &&
+        displays_[display_index_].kind == "virtual" ? display_index_ : -1);
     const auto result = mouse_->SendMouseCommandForDisplay(action, display_index_, true);
     Require(result != -2, "input_target_unavailable");
     return result == 0;
@@ -709,6 +719,7 @@ bool WindowsDesktop::ReleaseVirtualKeys() {
 }
 
 bool WindowsDesktop::Release() {
+  if (mouse_) mouse_->SetVirtualLaunchDisplay(-1);
   bool ok = ReleaseVirtualKeys();
   if (keyboard_) {
     for (const auto& [key, scan_code, extended] : pressed_keys_)

@@ -2,13 +2,21 @@
 #pragma once
 
 #include <cstdint>
+#include <iterator>
 #include <optional>
+#include <string>
 #include <utility>
 #include <vector>
 
 namespace crossdesk::taskbar_detail {
 
-enum class Pattern { none, invoke, toggle, expand, select };
+enum class Pattern { none, invoke, toggle, expand, select, launch };
+inline constexpr wchar_t kAppPrefix[] = L"Appid: ";
+inline constexpr auto kPrefixSize = std::size(kAppPrefix) - 1;
+
+inline bool IsAppButton(const std::wstring& id) {
+  return id.size() > kPrefixSize && id.rfind(kAppPrefix, 0) == 0;
+}
 
 inline Pattern MenuPattern(bool expandable, bool invoke, bool toggle, bool select) {
   if (expandable) return Pattern::expand;
@@ -43,6 +51,7 @@ struct Target {
   std::vector<int> runtime_id;
   Pattern pattern;
   std::uintptr_t owner = 0;
+  std::wstring automation_id;
 
   bool Valid() const {
     return root && monitor && pid && thread && !runtime_id.empty() &&
@@ -67,6 +76,7 @@ class Gesture {
         current.monitor != down->monitor || current.pid != down->pid ||
         current.thread != down->thread || !(current.display == down->display) ||
         current.runtime_id != down->runtime_id || current.pattern != down->pattern ||
+        current.automation_id != down->automation_id ||
         !down->bounds.Contains(current.point)) return false;
     const auto dx = std::int64_t(current.point.x) - down->point.x;
     const auto dy = std::int64_t(current.point.y) - down->point.y;
@@ -160,7 +170,8 @@ class DisplayAction {
   // Caller supplies the authorized monitor's full physical-pixel rectangle,
   // the hit root and the original screen-space left-down point.
   // Only a false Begin permits ordinary window-message routing.
-  bool Begin(HWND root, RECT display, POINT physical) {
+  bool Begin(HWND root, RECT display, POINT physical, bool virtual_apps = false) {
+    virtual_apps_ = virtual_apps;
     Cancel();
     return Resolve(root, display, physical, [&](const Target& hit, const Action&) {
       return gesture_.Begin(hit);
@@ -169,10 +180,15 @@ class DisplayAction {
 
   // Call only for the paired left-up in the same physical coordinate system.
   // Consume the down even on failure. Never retry or synthesize a second click.
-  bool Finish(HWND root, RECT display, POINT physical) {
+  template <typename Launch>
+  bool Finish(HWND root, RECT display, POINT physical, Launch launch) {
     auto gesture = std::exchange(gesture_, {});
     return Resolve(root, display, physical, [&](const Target& hit, const Action& action) {
       return gesture.Finish(hit, [&](Pattern pattern) {
+        if (pattern == Pattern::launch)
+          return launch(hit.automation_id.substr(taskbar_detail::kPrefixSize), true);
+        if (virtual_apps_ && pattern == Pattern::invoke && kind_ == Kind::popup)
+          launch(hit.automation_id, false);
         switch (pattern) {
           case Pattern::expand: return action.Expand();
           case Pattern::invoke: return SUCCEEDED(action.invoke->Invoke());
@@ -317,6 +333,12 @@ class DisplayAction {
     int budget = 512;
     if (!Search(tree.Get(), hit, 0, budget, element) || !element) return false;
     Action action;
+    if (virtual_apps_) {
+      BSTR raw_id = nullptr;
+      if (SUCCEEDED(element->get_CurrentAutomationId(&raw_id)) && raw_id &&
+          SysStringLen(raw_id) <= 32767) hit.automation_id.assign(raw_id, SysStringLen(raw_id));
+      SysFreeString(raw_id);
+    }
     if (FAILED(element->GetCurrentPatternAs(UIA_InvokePatternId, IID_PPV_ARGS(&action.invoke))))
       action.invoke.Reset();
     if (!action.invoke &&
@@ -339,6 +361,13 @@ class DisplayAction {
                                                  action.toggle.Get() != nullptr,
                                                  action.select.Get() != nullptr);
     }
+    if (kind_ == Kind::taskbar && virtual_apps_ &&
+        taskbar_detail::IsAppButton(hit.automation_id)) {
+      int provider = 0;
+      if (FAILED(element->get_CurrentProcessId(&provider)) || static_cast<DWORD>(provider) != pid)
+        return false;
+      hit.pattern = Pattern::launch;
+    }
     RECT bounds{};
     BOOL enabled = FALSE, offscreen = TRUE;
     DWORD current_pid = 0;
@@ -356,6 +385,7 @@ class DisplayAction {
   }
 
   Kind kind_;
+  bool virtual_apps_ = false;
   std::optional<Target> hover_;
   ULONGLONG hover_time_ = 0;
   taskbar_detail::Gesture gesture_;

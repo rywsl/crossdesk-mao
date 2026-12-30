@@ -265,6 +265,15 @@ function setup_targets()
         add_files("apps/desktop/tests/windows_mouse_controller_safety_test.cpp")
 
     if is_os("windows") then
+        for _, name in ipairs({"shell_launch_test", "virtual_launch_test"}) do
+            target(name)
+                set_kind("binary")
+                set_default(false)
+                set_languages("c++20")
+                add_files("apps/desktop/tests/" .. name .. ".cpp")
+                add_syslinks("user32", "shell32", "ole32", "uuid", "advapi32", "dwmapi")
+        end
+
         target("taskbar_action_test")
             set_kind("binary")
             set_default(false)
@@ -565,7 +574,8 @@ function setup_targets()
                 "apps/desktop/src/platform/windows/input/mouse",
                 "apps/desktop/src/platform/windows/input/keyboard",
                 "apps/desktop/src/platform/windows/input")
-            add_syslinks("Wtsapi32", "oleacc", "oleaut32", "ole32", {public = true})
+            add_syslinks("Wtsapi32", "oleacc", "oleaut32", "ole32", "shell32", "uuid",
+                         "advapi32", "dwmapi", {public = true})
         elseif is_os("macosx") then
             add_frameworks("AppKit", "Carbon", {public = true})
             add_files("apps/desktop/src/platform/macos/input/mouse/*.cpp",

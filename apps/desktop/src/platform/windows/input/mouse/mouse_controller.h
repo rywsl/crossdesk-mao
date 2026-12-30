@@ -38,6 +38,8 @@ class PlatformMouseController final : public MouseController {
                                  bool independent_pointer,
                                  uint64_t modifier_flags = 0) override;
   void* IndependentKeyboardTarget(int display_index, bool* popup = nullptr) override;
+  void SetVirtualLaunchDisplay(int display_index) override;
+  void PollVirtualLaunch(int display_index) override;
   bool SupportsNativeTouch() const override;
   bool InjectTouch(const std::vector<TouchContact>& frame, const DisplayInfo& display) override;
   void ClearTouchTapHistory() override;
