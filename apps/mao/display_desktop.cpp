@@ -19,9 +19,35 @@
 #include <libyuv.h>
 #include "../desktop/src/log/rd_log.h"
 #include "../desktop/src/platform/windows/virtual_display/vdd_display.h"
+#include "../desktop/src/platform/windows/windows_thread_dpi.h"
+#include "physical_cursor_isolation.h"
 
 namespace crossdesk::mao {
 namespace {
+
+PhysicalCursorIsolation cursor_isolation;
+
+struct WindowsCursor {
+  std::optional<CursorBounds> Read() const {
+    RECT clip{};
+    if (!GetClipCursor(&clip)) return std::nullopt;
+    return CursorBounds{clip.left, clip.top, clip.right, clip.bottom};
+  }
+  CursorBounds Desktop() const {
+    const auto x = GetSystemMetrics(SM_XVIRTUALSCREEN);
+    const auto y = GetSystemMetrics(SM_YVIRTUALSCREEN);
+    return {x, y, x + GetSystemMetrics(SM_CXVIRTUALSCREEN),
+            y + GetSystemMetrics(SM_CYVIRTUALSCREEN)};
+  }
+  bool Write(std::optional<CursorBounds> bounds) const {
+    if (!bounds) return ClipCursor(nullptr) != FALSE;
+    // Avoid a warp even if the user crossed a boundary during enumeration.
+    POINT point{};
+    if (!GetPhysicalCursorPos(&point) || !bounds->Contains(point.x, point.y)) return false;
+    const RECT clip{bounds->left, bounds->top, bounds->right, bounds->bottom};
+    return ClipCursor(&clip) != FALSE;
+  }
+};
 
 std::uint64_t Fnv1a(const std::string& value) {
   std::uint64_t hash = 1469598103934665603ull;
@@ -163,10 +189,9 @@ void WindowsDesktop::SetCaptureFrameRate(int fps) {
   capturer_->SetCaptureFrameRate(std::clamp(fps, 1, 60));
 }
 
-void WindowsDesktop::SetHumanControl(bool active) {
-  human_control_ = active;
-  if (active) RestorePhysicalMouseIsolation();
-  else ConfigurePhysicalMouseIsolation();
+void WindowsDesktop::SetHumanControl(bool) {
+  // Both writers use a synthetic pointer. Browser focus and takeover must
+  // never resize the physical desktop boundary to the Web viewport.
 }
 
 void WindowsDesktop::RebuildDisplays() {
@@ -207,7 +232,7 @@ void WindowsDesktop::RebuildDisplays() {
   for (const auto& entry : revision_entries) revision_input += entry;
   revision_ = "display-rev-" + Hex(Fnv1a(revision_input));
   if (!virtual_display_.active()) topology_reasserted_revision_.clear();
-  if (mouse_ && !human_control_) ConfigurePhysicalMouseIsolation();
+  if (mouse_) ConfigurePhysicalMouseIsolation();
   if (virtual_display_.active() && topology_reasserted_revision_ != revision_) {
     std::string error;
     if (virtual_display_.ReassertTopology(&error)) {
@@ -220,73 +245,20 @@ void WindowsDesktop::RebuildDisplays() {
 }
 
 void WindowsDesktop::ConfigurePhysicalMouseIsolation() {
-  const bool has_virtual_display = std::any_of(
-      native_displays_.begin(), native_displays_.end(),
-      [](const auto& display) { return IsVirtualDisplay(display); });
-  if (!has_virtual_display) {
-    // A normal physical-only desktop keeps the user's existing multi-monitor
-    // cursor behavior. Isolation is needed only while a VDD surface exists.
-    RestorePhysicalMouseIsolation();
-    return;
-  }
-  std::vector<std::size_t> physical;
-  for (std::size_t index = 0; index < native_displays_.size(); ++index) {
-    const auto& display = native_displays_[index];
-    if (!IsVirtualDisplay(display) && display.width > 0 && display.height > 0)
-      physical.push_back(index);
-  }
-  if (physical.empty()) {
-    RestorePhysicalMouseIsolation();
-    return;
-  }
-  if (!physical_mouse_clip_saved_) {
-    if (!GetClipCursor(&previous_mouse_clip_)) return;
-    physical_mouse_clip_saved_ = true;
-  }
-  std::size_t selected = physical.front();
-  if (!physical_mouse_key_.empty()) {
-    for (const auto index : physical) {
-      if (DisplayKey(native_displays_[index], index, session_key_) == physical_mouse_key_) {
-        selected = index;
-        break;
-      }
-    }
-  } else {
-    POINT cursor{};
-    const bool have_cursor = GetPhysicalCursorPos(&cursor) != FALSE;
-    for (const auto index : physical) {
-      const auto& display = native_displays_[index];
-      if (display.is_primary) selected = index;
-      if (have_cursor && cursor.x >= display.left && cursor.x < display.left + display.width &&
-          cursor.y >= display.top && cursor.y < display.top + display.height) {
-        selected = index;
-        break;
-      }
-    }
-  }
-  const auto& display = native_displays_[selected];
-  physical_mouse_key_ = DisplayKey(display, selected, session_key_);
-  RECT bounds{display.left, display.top, display.left + display.width,
-              display.top + display.height};
-  if (!ClipCursor(&bounds)) {
-    LOG_WARN("MAO: could not confine physical mouse to display '{}', error={}",
-             display.name, GetLastError());
-    return;
-  }
-  POINT cursor{};
-  if (GetPhysicalCursorPos(&cursor) && !PtInRect(&bounds, cursor)) {
-    const POINT target{
-        std::clamp(cursor.x, bounds.left, bounds.right - 1),
-        std::clamp(cursor.y, bounds.top, bounds.bottom - 1)};
-    SetCursorPos(target.x, target.y);
-  }
+  ScopedWindowsPhysicalCoordinates coordinates;
+  WindowsCursor cursor;
+  POINT point{};
+  if (!GetPhysicalCursorPos(&point)) return;
+  const auto bounds = PhysicalCursorBounds(displays_, point.x, point.y);
+  if (!cursor_isolation.Update(this, bounds, cursor))
+    LOG_WARN("MAO: could not update physical display cursor bounds");
 }
 
 void WindowsDesktop::RestorePhysicalMouseIsolation() {
-  if (!physical_mouse_clip_saved_) return;
-  ClipCursor(&previous_mouse_clip_);
-  physical_mouse_clip_saved_ = false;
-  physical_mouse_key_.clear();
+  ScopedWindowsPhysicalCoordinates coordinates;
+  WindowsCursor cursor;
+  if (!cursor_isolation.Update(this, std::nullopt, cursor))
+    LOG_WARN("MAO: could not release physical display cursor bounds");
 }
 
 void WindowsDesktop::RefreshDisplays() {

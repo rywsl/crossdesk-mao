@@ -200,6 +200,16 @@ for subsequent requests. Capture and input still require a selected display.
 On an interactive Windows runner, run `mao-crossdesk-library-smoke.exe --inventory`
 to check this handoff gate without creating a display or sending input.
 
+On Windows, the inventory handle and its display surfaces share one physical
+cursor boundary while virtual outputs are present. The physical cursor can
+leave the Web projection during takeover. Web input uses a synthetic pointer
+and never changes that boundary. Physical screens remain reachable together
+when their combined rectangle excludes all virtual outputs. If a virtual
+output lies between them, the boundary follows the current physical screen.
+The last user releases the boundary unless another application has taken it
+over. The `windows_mouse_controller_safety_test` target exercises these cases
+using a simulated cursor without moving the system pointer.
+
 The bind object may include an optional `applications` object for the host-side
 application MCP broker. Each key is a registered application identifier and
 each value contains `revision`, `generation` and a bounded `tools` array. A

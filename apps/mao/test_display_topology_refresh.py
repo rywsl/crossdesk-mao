@@ -137,22 +137,48 @@ class DisplayTopologyRefreshTest(unittest.TestCase):
         mouse = (ROOT / "apps/desktop/src/platform/windows/input/mouse/mouse_controller.cpp").read_text(
             encoding="utf8"
         )
-        self.assertNotIn("ClipCursor(", display)
+        dispatch = display[display.index("bool WindowsDesktop::Input(") : display.index("bool WindowsDesktop::Release()")]
+        self.assertNotIn("ClipCursor(", dispatch)
         self.assertNotIn("SetCursorPos(", display)
-        self.assertIn("SendMouseCommandForDisplay(", display)
-        self.assertIn("SendMouseCommandForDisplay(action, display_index_, true)", display)
-        self.assertIn("SendSyntheticMouseCommand", mouse)
+        self.assertIn("returnmouse_->SendMouseCommandForDisplay(action,display_index_,true)==0;",
+                      "".join(dispatch.split()))
+        self.assertNotIn("SendMouseCommand(", dispatch)
+        route = mouse[mouse.index("int PlatformMouseController::SendMouseCommandForDisplay(") :
+                      mouse.index("int PlatformMouseController::SendSyntheticMouseCommand(")]
+        self.assertIn("if(independent_pointer)returnSendSyntheticMouseCommand(remote_action,display);",
+                      "".join(route.split()))
+        self.assertLess(route.index("return SendSyntheticMouseCommand"), route.index("SendInputOnUserDesktop"))
         self.assertIn("create_touch(PT_TOUCH, 1", mouse)
-        synthetic = mouse[mouse.index("int PlatformMouseController::SendSyntheticMouseCommand") :]
+        synthetic = mouse[mouse.index("int PlatformMouseController::SendSyntheticMouseCommand") :
+                          mouse.index("bool PlatformMouseController::SendSyntheticMouseUp()")]
+        self.assertIn("inject_touch(", synthetic)
         self.assertNotIn("SendInputOnUserDesktop", synthetic)
+        self.assertNotIn("SendInput(", synthetic)
+        self.assertNotIn("SetCursorPos(", synthetic)
+        self.assertNotIn("ClipCursor(", synthetic)
         self.assertNotIn("DISPLAY1", display)
 
-    def test_mao_does_not_install_a_system_cursor_clip(self):
+    def test_cursor_bounds_follow_display_topology_and_never_web_takeover(self):
         display = (ROOT / "apps/mao/display_desktop.cpp").read_text(encoding="utf8")
-        self.assertNotIn("ClipCursor(", display)
+        takeover = display[display.index("void WindowsDesktop::SetHumanControl(") :
+                           display.index("void WindowsDesktop::RebuildDisplays()")]
+        self.assertNotIn("ClipCursor(", takeover)
+        self.assertNotIn("PhysicalMouseIsolation", takeover)
+        self.assertNotIn("cursor_isolation", takeover)
         self.assertNotIn("SetCursorPos(", display)
-        self.assertNotIn("ConfigurePhysicalMouseIsolation", display)
-        self.assertNotIn("RestorePhysicalMouseIsolation", display)
+        refresh = display[display.index("void WindowsDesktop::RebuildDisplays()") :
+                          display.index("void WindowsDesktop::ConfigurePhysicalMouseIsolation()")]
+        self.assertIn("ConfigurePhysicalMouseIsolation();", refresh)
+        configure = display[display.index("void WindowsDesktop::ConfigurePhysicalMouseIsolation()") :
+                            display.index("void WindowsDesktop::RestorePhysicalMouseIsolation()")]
+        self.assertIn("PhysicalCursorBounds(displays_, point.x, point.y)", configure)
+        self.assertIn("cursor_isolation.Update(this, bounds, cursor)", configure)
+        self.assertIn("!bounds->Contains(point.x, point.y)", display)
+        destructor = display[display.index("WindowsDesktop::~WindowsDesktop()") :
+                             display.index("void WindowsDesktop::SetCaptureFrameRate(")]
+        self.assertIn("RestorePhysicalMouseIsolation();", destructor)
+        self.assertIn("cursor_isolation.Update(this, std::nullopt, cursor)", display)
+        self.assertIn("ClipCursor(nullptr)", display)
 
     def test_display_switch_releases_physical_and_synthetic_buttons(self):
         display = (ROOT / "apps/mao/display_desktop.cpp").read_text(encoding="utf8")

@@ -66,8 +66,8 @@ class WindowsDesktop {
   bool DestroyVirtualDisplay(const std::string& key, std::string* error);
   // Change capture cadence without changing the selected display.
   void SetCaptureFrameRate(int fps);
-  // Human Web takeover uses the browser's synthetic pointer. The MAO host
-  // never clips or warps the user's system cursor.
+  // Web takeover uses a synthetic pointer. Only the physical display
+  // topology determines the system cursor boundary.
   void SetHumanControl(bool active);
   // Capture the selected display. When target dimensions are provided, scale
   // the native BGRX/ARGB frame before returning it to the caller.
@@ -117,10 +117,6 @@ class WindowsDesktop {
   } encoded_cache_;
   bool initialized_ = false;
   bool running_ = false;
-  bool physical_mouse_clip_saved_ = false;
-  bool human_control_ = false;
-  RECT previous_mouse_clip_{};
-  std::string physical_mouse_key_;
   std::set<std::tuple<std::size_t, std::uint32_t, bool>> pressed_keys_;
   ::crossdesk::VirtualDisplayProvisioner virtual_display_;
 };
