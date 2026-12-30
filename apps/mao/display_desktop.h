@@ -64,8 +64,8 @@ class WindowsDesktop {
   bool DestroyVirtualDisplay(const std::string& key, std::string* error);
   // Change capture cadence without changing the selected display.
   void SetCaptureFrameRate(int fps);
-  // Human Web takeover uses the browser's synthetic pointer. Release the
-  // system cursor clip for that interval and restore it when watching resumes.
+  // Human Web takeover uses the browser's synthetic pointer. The MAO host
+  // never clips or warps the user's system cursor.
   void SetHumanControl(bool active);
   Json Capture();
   bool Input(const RemoteAction& action);
@@ -78,8 +78,6 @@ class WindowsDesktop {
                const char* stream_id,
                const MiniRtcNativeVideoFrame* native_frame);
   void RebuildDisplays();
-  void ConfigurePhysicalMouseIsolation();
-  void RestorePhysicalMouseIsolation();
   void RestoreDisplay(int index);
   static std::string DisplayKey(const DisplayInfo& display, std::size_t index,
                                 const std::string& session_key);
@@ -102,10 +100,6 @@ class WindowsDesktop {
   int frame_height_ = 0;
   bool initialized_ = false;
   bool running_ = false;
-  bool physical_mouse_clip_saved_ = false;
-  bool human_control_ = false;
-  RECT previous_mouse_clip_{};
-  std::string physical_mouse_key_;
   std::set<std::tuple<std::size_t, std::uint32_t, bool>> pressed_keys_;
   ::crossdesk::VirtualDisplayProvisioner virtual_display_;
 };

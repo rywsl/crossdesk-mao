@@ -130,31 +130,27 @@ class DisplayTopologyRefreshTest(unittest.TestCase):
             rebuild.index("displays_.clear()"),
         )
 
-    def test_virtual_display_input_uses_independent_pointer_and_clips_physical_cursor(self):
+    def test_mao_input_uses_independent_pointer_without_clipping_physical_cursor(self):
         display = (ROOT / "apps/mao/display_desktop.cpp").read_text(encoding="utf8")
         mouse = (ROOT / "apps/desktop/src/platform/windows/input/mouse/mouse_controller.cpp").read_text(
             encoding="utf8"
         )
-        self.assertIn("ClipCursor(&bounds)", display)
-        self.assertIn("GetPhysicalCursorPos(&cursor)", display)
+        self.assertNotIn("ClipCursor(", display)
+        self.assertNotIn("SetCursorPos(", display)
         self.assertIn("SendMouseCommandForDisplay(", display)
-        self.assertIn("IsVirtualDisplay(native_displays_[display_index_])", display)
+        self.assertIn("SendMouseCommandForDisplay(action, display_index_, true)", display)
         self.assertIn("SendSyntheticMouseCommand", mouse)
         self.assertIn("create_touch(PT_TOUCH, 1", mouse)
         synthetic = mouse[mouse.index("int PlatformMouseController::SendSyntheticMouseCommand") :]
         self.assertNotIn("SendInputOnUserDesktop", synthetic)
         self.assertNotIn("DISPLAY1", display)
 
-    def test_physical_only_topology_restores_existing_cursor_clip(self):
+    def test_mao_does_not_install_a_system_cursor_clip(self):
         display = (ROOT / "apps/mao/display_desktop.cpp").read_text(encoding="utf8")
-        configure = display[display.index("void WindowsDesktop::ConfigurePhysicalMouseIsolation") :]
-        self.assertIn("const bool has_virtual_display", configure)
-        self.assertIn("if (!has_virtual_display)", configure)
-        self.assertLess(
-            configure.index("if (!has_virtual_display)"),
-            configure.index("std::vector<std::size_t> physical"),
-        )
-        self.assertIn("RestorePhysicalMouseIsolation();", configure)
+        self.assertNotIn("ClipCursor(", display)
+        self.assertNotIn("SetCursorPos(", display)
+        self.assertNotIn("ConfigurePhysicalMouseIsolation", display)
+        self.assertNotIn("RestorePhysicalMouseIsolation", display)
 
     def test_display_switch_releases_physical_and_synthetic_buttons(self):
         display = (ROOT / "apps/mao/display_desktop.cpp").read_text(encoding="utf8")
