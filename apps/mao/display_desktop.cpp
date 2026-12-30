@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "display_desktop.h"
+#include "capture_buffer.h"
 
 #ifdef _WIN32
 
@@ -397,7 +398,8 @@ void WindowsDesktop::OnFrame(unsigned char* data, int size, int width, int heigh
   frame_ready_.notify_all();
 }
 
-Json WindowsDesktop::Capture(int target_width, int target_height) {
+Json WindowsDesktop::Capture(int target_width, int target_height,
+                             const CaptureBuffer* output) {
   if (display_index_ < 0) throw std::runtime_error("DISPLAY_SELECTION_REQUIRED");
   if (!running_) {
     if (capturer_->Start(true) != 0) throw std::runtime_error("SCREEN_CAPTURE_PERMISSION_REQUIRED");
@@ -430,6 +432,12 @@ Json WindowsDesktop::Capture(int target_width, int target_height) {
   source_width = frame_width_;
   source_height = frame_height_;
   source_sequence = frame_sequence_;
+  if (output) {
+    const auto [width, height] = output->Write(frame_, source_width, source_height);
+    lock.unlock();
+    return {{"width", width}, {"height", height}, {"format", "bgrx32"},
+            {"sourceSequence", source_sequence}};
+  }
   const bool has_target = target_width > 0 && target_height > 0;
   const int requested_width = has_target ? target_width : source_width;
   const int requested_height = has_target ? target_height : source_height;

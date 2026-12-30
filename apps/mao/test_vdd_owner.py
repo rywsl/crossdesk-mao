@@ -29,6 +29,7 @@ class VddOwnerExportTest(unittest.TestCase):
             {
                 "mao_computer_use_runtime_create",
                 "mao_computer_use_runtime_request",
+                "mao_computer_use_runtime_capture_bgrx32",
                 "mao_computer_use_runtime_free_response",
                 "mao_computer_use_runtime_destroy",
                 "MaoComputerUseRuntimeVddOwner",

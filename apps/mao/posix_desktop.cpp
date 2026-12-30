@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "posix_desktop.h"
+#include "capture_buffer.h"
 
 #ifndef _WIN32
 
@@ -161,12 +162,17 @@ bool PosixDesktop::Current() const {
   return initialized_ && running_ && !frame_.empty();
 }
 
-Json PosixDesktop::Capture() {
+Json PosixDesktop::Capture(const CaptureBuffer* output) {
   EnsureStarted();
   std::unique_lock lock(mutex_);
   if (!frame_ready_.wait_for(lock, std::chrono::seconds(3),
                              [&] { return !frame_.empty(); }))
     throw std::runtime_error("capture_timeout");
+  if (output) {
+    const auto [width, height] = output->Write(frame_, frame_width_, frame_height_);
+    lock.unlock();
+    return {{"width", width}, {"height", height}, {"format", "bgrx32"}};
+  }
   const auto width = frame_width_;
   const auto height = frame_height_;
   auto pixels = Base64(frame_.data(), frame_.size());

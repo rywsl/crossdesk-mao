@@ -28,6 +28,20 @@ bind object, `mao_computer_use_runtime_request` accepts one bounded JSON operati
 `mao_computer_use_runtime_free_response` plus `mao_computer_use_runtime_destroy` release library-owned
 memory. The ABI never exposes HWND, PID, process titles or window selection.
 
+When the bind response advertises `captureBgrx32: true`, the parent can call
+`mao_computer_use_runtime_capture_bgrx32` for bounded Web projections. Supply
+the usual `capture` request with session, target, epoch and integer viewport
+bounds. Each dimension must be between 1 and 16,384 and their product must
+not exceed 16,777,216. Pass a writable buffer of at least `width * height * 4`
+bytes. The synchronous call writes packed top-down BGRX pixels, preserving the
+display aspect ratio without enlarging it. On success, consume only the prefix
+given by the returned width and height. Ignore the buffer on failure. Free
+the JSON metadata with `mao_computer_use_runtime_free_response`. Windows also
+returns `sourceSequence`, the native frame callback sequence for this handle.
+The session's `frame` remains the value used for control checks. For older
+libraries or requests with structure, use the original JSON operation.
+A failed capture must not be replayed through a second transport.
+
 Production staging is fail-closed for the single-DLL MCU build. The public
 CrossDesk workflow never checks out MCU or ONNX Runtime source. It downloads a
 platform-specific `tar.gz` bundle from the closed MCU release service and

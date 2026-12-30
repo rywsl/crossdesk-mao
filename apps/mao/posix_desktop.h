@@ -19,6 +19,8 @@
 
 namespace crossdesk::mao {
 
+class CaptureBuffer;
+
 // A GUI-free local desktop adapter for macOS and Linux. The parent process
 // still owns the session and the private pipe. This class only talks to the
 // native capture/input backends already used by CrossDesk.
@@ -30,7 +32,7 @@ class PosixDesktop {
   PosixDesktop(const PosixDesktop&) = delete;
   PosixDesktop& operator=(const PosixDesktop&) = delete;
 
-  Json Capture();
+  Json Capture(const CaptureBuffer* output = nullptr);
   // Change capture cadence without changing the selected display.
   void SetCaptureFrameRate(int fps);
   // POSIX backends already use the host's native pointer. Keep the same

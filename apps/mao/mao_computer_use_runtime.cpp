@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "mao_computer_use_runtime.h"
 #include "session.h"
+#include "capture_buffer.h"
 #if defined(_WIN32)
 #include "display_desktop.h"
 #include "../desktop/src/platform/windows/virtual_display/vdd_owner.h"
@@ -34,6 +35,7 @@ namespace {
 using crossdesk::mao::Json;
 using crossdesk::mao::Session;
 using crossdesk::mao::Clock;
+using crossdesk::mao::CaptureBuffer;
 using crossdesk::mao::Decode;
 using crossdesk::mao::Require;
 using crossdesk::mao::kDesktopHumanFrameRate;
@@ -89,7 +91,7 @@ struct Core {
             "display_selection_unsupported");
   }
 
-  Json Request(const Json& request) {
+  Json Request(const Json& request, const CaptureBuffer* output = nullptr) {
     std::lock_guard<std::mutex> guard(lock_);
     if (session_.revoked()) return ErrorObject("session_revoked");
     if (session_.Expire(Clock::now())) Release();
@@ -103,10 +105,11 @@ struct Core {
       desktop_->RefreshDisplays();
       return Base({{"protocol", "mao.crossdesk.local/1"}, {"mode", "display_inventory"},
                    {"targetScope", "display"}, {"windowTargets", false},
-                   {"displayRevision", desktop_->revision()},
+                   {"captureBgrx32", true}, {"displayRevision", desktop_->revision()},
                    {"displays", Inventory(*desktop_)}});
 #else
       return Base({{"protocol", "mao.crossdesk.local/1"}, {"mode", "watch"},
+                   {"captureBgrx32", true},
                    {"targetScope", "display"}, {"windowTargets", false},
                    {"displayRevision", "display-rev-0"}});
 #endif
@@ -208,7 +211,11 @@ struct Core {
       const int target_width = request.value("width", 0);
       const int target_height = request.value("height", 0);
       Require(target_width >= 0 && target_height >= 0, "capture_target_size_invalid");
-      auto reply = Capture(target_width, target_height);
+#if defined(_WIN32)
+      auto reply = desktop_->Capture(target_width, target_height, output);
+#else
+      auto reply = desktop_->Capture(output);
+#endif
       reply["frame"] = session_.Captured(Clock::now());
       return Base(reply);
     }
@@ -266,14 +273,6 @@ struct Core {
     }
   }
 
-  Json Capture(int target_width = 0, int target_height = 0) {
-#if defined(_WIN32)
-    return desktop_->Capture(target_width, target_height);
-#else
-    return desktop_->Capture();
-#endif
-  }
-
   bool Input(const crossdesk::RemoteAction& action) {
 #if defined(_WIN32)
     return desktop_->Input(action);
@@ -329,6 +328,27 @@ MAO_COMPUTER_USE_RUNTIME_API const char* mao_computer_use_runtime_request(mao_co
   try {
     auto request = Json::parse(request_json);
     return Allocate(static_cast<Core*>(handle)->Request(request).dump());
+  } catch (const std::runtime_error& error) {
+    return Allocate(ErrorJson(error.what()));
+  } catch (...) {
+    return Allocate(ErrorJson("invalid_request"));
+  }
+}
+
+MAO_COMPUTER_USE_RUNTIME_API const char* mao_computer_use_runtime_capture_bgrx32(
+    mao_computer_use_runtime_handle handle, const char* request_json,
+    uint8_t* pixels, uint32_t capacity) {
+  if (!handle || !request_json || std::strlen(request_json) > kMaxJsonBytes)
+    return Allocate(ErrorJson("invalid_request"));
+  try {
+    const auto request = Json::parse(request_json);
+    Require(request.value("op", "") == "capture", "unsupported_operation");
+    Require(request.value("format", "bgrx32") == "bgrx32" &&
+                !request.value("structure", false) && !request.value("checkboxes", false),
+            "capture_format_invalid");
+    const CaptureBuffer output(pixels, capacity, crossdesk::mao::Number(request, "width"),
+                               crossdesk::mao::Number(request, "height"));
+    return Allocate(static_cast<Core*>(handle)->Request(request, &output).dump());
   } catch (const std::runtime_error& error) {
     return Allocate(ErrorJson(error.what()));
   } catch (...) {

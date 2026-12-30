@@ -240,6 +240,7 @@ if has_config("CROSSDESK_BUILD_MAO") then
         set_default(false)
         set_kind("binary")
         add_deps("mao-crossdesk-library")
+        add_packages("libyuv")
         add_files(path.join(source_dir, "apps/mao/mao_computer_use_runtime_smoke.cpp"))
         add_includedirs(path.join(source_dir, "include"))
     target_end()

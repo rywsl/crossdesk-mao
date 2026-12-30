@@ -21,6 +21,8 @@
 
 namespace crossdesk::mao {
 
+class CaptureBuffer;
+
 struct DisplayDescriptor {
   std::string key;
   std::string label;
@@ -69,7 +71,8 @@ class WindowsDesktop {
   void SetHumanControl(bool active);
   // Capture the selected display. When target dimensions are provided, scale
   // the native BGRX/ARGB frame before returning it to the caller.
-  Json Capture(int target_width = 0, int target_height = 0);
+  Json Capture(int target_width = 0, int target_height = 0,
+               const CaptureBuffer* output = nullptr);
   bool Input(const RemoteAction& action);
   bool Release();
   void Pause();

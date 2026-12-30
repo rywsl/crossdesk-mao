@@ -2,6 +2,7 @@ LIBRARY mao-computer-use-runtime
 EXPORTS
     mao_computer_use_runtime_create
     mao_computer_use_runtime_request
+    mao_computer_use_runtime_capture_bgrx32
     mao_computer_use_runtime_free_response
     mao_computer_use_runtime_destroy
     mcu_combo_abi_version

@@ -30,6 +30,16 @@ MAO_COMPUTER_USE_RUNTIME_API mao_computer_use_runtime_handle mao_computer_use_ru
 MAO_COMPUTER_USE_RUNTIME_API const char* mao_computer_use_runtime_request(mao_computer_use_runtime_handle handle,
                                                      const char* request_json);
 
+// Optional when bind advertises captureBgrx32. Pass the normal capture request
+// with positive width and height bounds (each <= 16384, area <= 16777216)
+// and a caller-owned buffer of at least width * height * 4 bytes. On success
+// the returned JSON contains the fitted width and height, frame and epoch.
+// Read exactly that many packed top-down BGRX pixels. Ignore pixels on error.
+// Release the JSON with mao_computer_use_runtime_free_response as usual.
+MAO_COMPUTER_USE_RUNTIME_API const char* mao_computer_use_runtime_capture_bgrx32(
+    mao_computer_use_runtime_handle handle, const char* request_json,
+    uint8_t* pixels, uint32_t capacity);
+
 MAO_COMPUTER_USE_RUNTIME_API void mao_computer_use_runtime_free_response(const char* response);
 MAO_COMPUTER_USE_RUNTIME_API void mao_computer_use_runtime_destroy(mao_computer_use_runtime_handle handle);
 
