@@ -41,6 +41,16 @@ bool ExpectContains(const char* name, const std::string& value,
   return false;
 }
 
+bool ExpectNotContains(const char* name, const std::string& value,
+                       const std::string& forbidden) {
+  if (value.find(forbidden) == std::string::npos) {
+    return true;
+  }
+
+  std::cerr << name << " unexpectedly contains: " << forbidden << "\n";
+  return false;
+}
+
 }  // namespace
 
 int main() {
@@ -70,20 +80,16 @@ int main() {
                        "create_touch(PT_TOUCH, 1");
   ok &= ExpectContains("mouse_controller.cpp", mouse_controller,
                        "Independent virtual-display pointer injection failed");
+  ok &= ExpectNotContains("display_desktop.cpp", display_desktop,
+                          "ClipCursor(");
+  ok &= ExpectNotContains("display_desktop.cpp", display_desktop,
+                          "SetCursorPos(");
+  ok &= ExpectNotContains("display_desktop.cpp", display_desktop,
+                          "ConfigurePhysicalMouseIsolation");
+  ok &= ExpectNotContains("display_desktop.cpp", display_desktop,
+                          "RestorePhysicalMouseIsolation");
   ok &= ExpectContains("display_desktop.cpp", display_desktop,
-                       "ClipCursor(&bounds)");
-  ok &= ExpectContains("display_desktop.cpp", display_desktop,
-                       "ClipCursor(&previous_mouse_clip_)");
-  ok &= ExpectContains("display_desktop.cpp", display_desktop,
-                       "physical_mouse_key_");
-  ok &= ExpectContains("display_desktop.cpp", display_desktop,
-                       "const bool has_virtual_display");
-  ok &= ExpectContains("display_desktop.cpp", display_desktop,
-                       "if (!has_virtual_display)");
-  ok &= ExpectContains("display_desktop.cpp", display_desktop,
-                       "GetPhysicalCursorPos(&cursor)");
-  ok &= ExpectContains("display_desktop.cpp", display_desktop,
-                       "IsVirtualDisplay(native_displays_[display_index_])");
+                       "SendMouseCommandForDisplay(action, display_index_, true)");
   ok &= ExpectContains("display_desktop.cpp", display_desktop,
                        "SendMouseCommandForDisplay(");
   ok &= ExpectNotContains("display_desktop.cpp", display_desktop,
