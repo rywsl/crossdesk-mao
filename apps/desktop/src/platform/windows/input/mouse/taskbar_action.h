@@ -8,7 +8,14 @@
 
 namespace crossdesk::taskbar_detail {
 
-enum class Pattern { none, invoke, toggle };
+enum class Pattern { none, invoke, toggle, expand, select };
+
+inline Pattern MenuPattern(bool expandable, bool invoke, bool toggle, bool select) {
+  if (expandable) return Pattern::expand;
+  if (invoke) return Pattern::invoke;
+  if (toggle) return Pattern::toggle;
+  return select ? Pattern::select : Pattern::none;
+}
 
 inline Pattern ChoosePattern(bool invoke, bool toggle) {
   return invoke ? Pattern::invoke : toggle ? Pattern::toggle : Pattern::none;
@@ -35,6 +42,7 @@ struct Target {
   Point point;
   std::vector<int> runtime_id;
   Pattern pattern;
+  std::uintptr_t owner = 0;
 
   bool Valid() const {
     return root && monitor && pid && thread && !runtime_id.empty() &&
@@ -55,6 +63,7 @@ class Gesture {
   bool Finish(const Target& current, Execute execute) {
     auto down = std::exchange(pending_, std::nullopt);
     if (!down || !current.Valid() || current.root != down->root ||
+        current.owner != down->owner || !(current.bounds == down->bounds) ||
         current.monitor != down->monitor || current.pid != down->pid ||
         current.thread != down->thread || !(current.display == down->display) ||
         current.runtime_id != down->runtime_id || current.pattern != down->pattern ||
@@ -83,13 +92,59 @@ class Gesture {
 
 namespace crossdesk {
 
-class TaskbarAction {
+class DisplayAction {
   template <typename T> using Ptr = Microsoft::WRL::ComPtr<T>;
   using Target = taskbar_detail::Target;
   using Pattern = taskbar_detail::Pattern;
   using Bounds = taskbar_detail::Bounds;
 
  public:
+  enum class Kind { taskbar, popup };
+  explicit DisplayAction(Kind kind = Kind::taskbar) : kind_(kind) {}
+
+  // Popup windows have their own native root, including each submenu.
+  // Only menu items inside this root can be acted on. No process allow list.
+  static bool IsPopup(HWND root) {
+    wchar_t name[96]{};
+    return root && GetClassNameW(root, name, 96) &&
+           (!std::wcscmp(name, L"Microsoft.UI.Content.PopupWindowSiteBridge") ||
+            !std::wcscmp(name, L"Xaml_WindowedPopupClass") ||
+            !std::wcscmp(name, L"#32768"));
+  }
+
+  // WinUI routes popup keys to an input-site child of the owner island.
+  // This HWND can be invisible or zero-sized; gate it on the actual visible
+  // popup and its verified owner chain, never on the global foreground.
+  static HWND PopupKeyboard(HWND root, RECT display, POINT point) {
+    RECT rect{};
+    DWORD pid = 0;
+    const auto thread = GetWindowThreadProcessId(root, &pid);
+    if (!thread || !pid || !IsPopup(root) || !IsWindowVisible(root) ||
+        !IsWindowEnabled(root) || !GetWindowRect(root, &rect) ||
+        !PtInRect(&rect, point) || !PtInRect(&display, point) ||
+        GetAncestor(WindowFromPhysicalPoint(point), GA_ROOT) != root) return nullptr;
+    auto same_thread = [&](HWND window) {
+      DWORD process = 0;
+      return window && GetWindowThreadProcessId(window, &process) == thread && pid == process;
+    };
+    GUITHREADINFO info{sizeof(info)};
+    if (!GetGUIThreadInfo(thread, &info)) return nullptr;
+    const auto focus = info.hwndFocus;
+    const auto owner = GetWindow(root, GW_OWNER);
+    if (same_thread(focus) && IsWindowEnabled(focus)) {
+      const HWND focus_root = GetAncestor(focus, GA_ROOT);
+      if (focus_root == root) return focus;
+      wchar_t name[96]{};
+      if (same_thread(owner) && focus_root == owner &&
+          GetClassNameW(focus, name, 96) && !std::wcscmp(name, L"InputSiteWindowClass"))
+        return focus;
+    }
+    // Classic popup loops may own the menu without giving its HWND focus.
+    if ((info.flags & GUI_POPUPMENUMODE) && same_thread(info.hwndMenuOwner))
+      return root;
+    return nullptr;
+  }
+
   static bool IsTaskbar(HWND root) {
     if (!root || GetAncestor(root, GA_ROOT) != root || !IsWindowVisible(root) ||
         !IsWindowEnabled(root)) return false;
@@ -103,7 +158,7 @@ class TaskbarAction {
   }
 
   // Caller supplies the authorized monitor's full physical-pixel rectangle,
-  // its shell taskbar root and the original screen-space left-down point.
+  // the hit root and the original screen-space left-down point.
   // Only a false Begin permits ordinary window-message routing.
   bool Begin(HWND root, RECT display, POINT physical) {
     Cancel();
@@ -118,18 +173,52 @@ class TaskbarAction {
     auto gesture = std::exchange(gesture_, {});
     return Resolve(root, display, physical, [&](const Target& hit, const Action& action) {
       return gesture.Finish(hit, [&](Pattern pattern) {
-        return pattern == Pattern::invoke ? SUCCEEDED(action.invoke->Invoke())
-                                          : SUCCEEDED(action.toggle->Toggle());
+        switch (pattern) {
+          case Pattern::expand: return action.Expand();
+          case Pattern::invoke: return SUCCEEDED(action.invoke->Invoke());
+          case Pattern::toggle: return SUCCEEDED(action.toggle->Toggle());
+          case Pattern::select: return SUCCEEDED(action.select->Select());
+          default: return false;
+        }
       });
     });
   }
 
-  void Cancel() { gesture_.Cancel(); }
+  // Re-resolve on every click, but do not walk a whole UIA tree per pixel of
+  // mouse motion. A hover may only expand a parent, never activate a leaf.
+  void Hover(HWND root, RECT display, POINT point) {
+    if (kind_ != Kind::popup) return;
+    const auto now = GetTickCount64();
+    if (hover_ && hover_->root == reinterpret_cast<std::uintptr_t>(root) &&
+        hover_->display == Rect(display) && hover_->bounds.Contains(taskbar_detail::Point{point.x, point.y}) &&
+        now - hover_time_ < 400) return;
+    ClearHover();
+    Resolve(root, display, point, [&](const Target& hit, const Action& action) {
+      hover_ = hit;
+      hover_time_ = now;
+      return hit.pattern == Pattern::expand && action.Expand();
+    });
+  }
+
+  void ClearHover() { hover_.reset(); }
+
+  void Cancel() {
+    ClearHover();
+    gesture_.Cancel();
+  }
 
  private:
   struct Action {
     Ptr<IUIAutomationInvokePattern> invoke;
     Ptr<IUIAutomationTogglePattern> toggle;
+    Ptr<IUIAutomationExpandCollapsePattern> expand;
+    Ptr<IUIAutomationSelectionItemPattern> select;
+    bool Expand() const {
+      ExpandCollapseState state{};
+      if (!expand || FAILED(expand->get_CurrentExpandCollapseState(&state))) return false;
+      return state == ExpandCollapseState_Expanded ||
+             (state == ExpandCollapseState_Collapsed && SUCCEEDED(expand->Expand()));
+    }
   };
   struct Apartment {
     HRESULT result = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
@@ -137,9 +226,10 @@ class TaskbarAction {
   };
   static Bounds Rect(RECT r) { return {r.left, r.top, r.right, r.bottom}; }
 
-  static bool Matches(HWND root, RECT display, POINT point, HMONITOR monitor) {
+  bool Matches(HWND root, RECT display, POINT point, HMONITOR monitor) const {
     MONITORINFO info{sizeof(info)};
-    return monitor && IsTaskbar(root) && PtInRect(&display, point) &&
+    return monitor && (kind_ == Kind::popup ? IsPopup(root) : IsTaskbar(root)) &&
+           IsWindowVisible(root) && IsWindowEnabled(root) && PtInRect(&display, point) &&
            MonitorFromPoint(point, MONITOR_DEFAULTTONULL) == monitor &&
            GetMonitorInfoW(monitor, &info) && EqualRect(&display, &info.rcMonitor) &&
            GetAncestor(WindowFromPhysicalPoint(point), GA_ROOT) == root;
@@ -164,15 +254,15 @@ class TaskbarAction {
     return true;
   }
 
-  // ElementFromPoint often stops at the Windows 11 taskbar's outer Pane.
-  // Search only the raw tree rooted at this exact taskbar. Cache just the
-  // geometry and control type; names, values and text are never requested.
-  static bool Search(IUIAutomationElement* node, const Target& target, int depth,
+  // ElementFromPoint often stops at an outer Pane. Traverse even zero-size
+  // ancestors. Cache only geometry and control type under the actual hit root.
+  bool Search(IUIAutomationElement* node, const Target& target, int depth,
                      int& budget, Ptr<IUIAutomationElement>& match) {
     if (depth > 12 || --budget < 0) return false;
     RECT bounds{};
     CONTROLTYPEID type = 0;
-    if (SUCCEEDED(node->get_CachedControlType(&type)) && type == UIA_ButtonControlTypeId &&
+    if (SUCCEEDED(node->get_CachedControlType(&type)) && type ==
+            (kind_ == Kind::popup ? UIA_MenuItemControlTypeId : UIA_ButtonControlTypeId) &&
         SUCCEEDED(node->get_CachedBoundingRectangle(&bounds)) &&
         target.display.Contains(Rect(bounds)) && Rect(bounds).Contains(target.point)) {
       if (match) return false;  // overlapping buttons cannot be disambiguated safely
@@ -192,7 +282,7 @@ class TaskbarAction {
   }
 
   template <typename Found>
-  static bool Resolve(HWND root, RECT display, POINT point, Found found) {
+  bool Resolve(HWND root, RECT display, POINT point, Found found) {
     ScopedWindowsPhysicalCoordinates dpi;
     const auto monitor = MonitorFromPoint(point, MONITOR_DEFAULTTONULL);
     if (!Matches(root, display, point, monitor)) return false;
@@ -201,6 +291,8 @@ class TaskbarAction {
     if (!thread || !pid) return false;
     Target hit{reinterpret_cast<std::uintptr_t>(root), reinterpret_cast<std::uintptr_t>(monitor),
                pid, thread, Rect(display), {}, {point.x, point.y}, {}, Pattern::none};
+    if (kind_ == Kind::popup)
+      hit.owner = reinterpret_cast<std::uintptr_t>(GetWindow(root, GW_OWNER));
     Apartment apartment;
     if (FAILED(apartment.result) && apartment.result != RPC_E_CHANGED_MODE) return false;
     Ptr<IUIAutomation> automation;
@@ -232,6 +324,21 @@ class TaskbarAction {
       action.toggle.Reset();
     hit.pattern = taskbar_detail::ChoosePattern(action.invoke.Get() != nullptr,
                                                  action.toggle.Get() != nullptr);
+    if (kind_ == Kind::popup) {
+      ExpandCollapseState state{};
+      const bool expandable =
+          SUCCEEDED(element->GetCurrentPatternAs(UIA_ExpandCollapsePatternId,
+                                                IID_PPV_ARGS(&action.expand))) &&
+          action.expand && SUCCEEDED(action.expand->get_CurrentExpandCollapseState(&state)) &&
+          state != ExpandCollapseState_LeafNode;
+      if (!expandable && !action.invoke && !action.toggle &&
+          FAILED(element->GetCurrentPatternAs(UIA_SelectionItemPatternId,
+                                              IID_PPV_ARGS(&action.select))))
+        action.select.Reset();
+      hit.pattern = taskbar_detail::MenuPattern(expandable, action.invoke.Get() != nullptr,
+                                                 action.toggle.Get() != nullptr,
+                                                 action.select.Get() != nullptr);
+    }
     RECT bounds{};
     BOOL enabled = FALSE, offscreen = TRUE;
     DWORD current_pid = 0;
@@ -240,14 +347,21 @@ class TaskbarAction {
         FAILED(element->get_CurrentIsOffscreen(&offscreen)) || offscreen ||
         FAILED(element->get_CurrentBoundingRectangle(&bounds)) ||
         !Matches(root, display, point, monitor) ||
+        (kind_ == Kind::popup &&
+         hit.owner != reinterpret_cast<std::uintptr_t>(GetWindow(root, GW_OWNER))) ||
         GetWindowThreadProcessId(root, &current_pid) != thread || current_pid != pid)
       return false;
     hit.bounds = Rect(bounds);
     return hit.Valid() && found(hit, action);
   }
 
+  Kind kind_;
+  std::optional<Target> hover_;
+  ULONGLONG hover_time_ = 0;
   taskbar_detail::Gesture gesture_;
 };
+
+using TaskbarAction = DisplayAction;
 
 }  // namespace crossdesk
 #endif

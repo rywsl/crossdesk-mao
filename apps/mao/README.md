@@ -238,10 +238,25 @@ Toggle once. Other hits use the normal message route. The DLL never retries
 a consumed gesture through a second route. Windows controls which monitor a
 new app opens on and may change the foreground app when a button runs.
 
-Run `xmake run taskbar_action_test` for simulated button routing. To verify
+For a WinUI or classic popup, the DLL searches the raw accessibility tree
+of the popup under the virtual pointer. It can expand nested menu items
+on hover or click, including submenus in a separate window. Hover never
+invokes a leaf. A click rechecks the monitor, owner, process, thread, item
+bounds and runtime ID before executing one available action. No menu text,
+application names or fixed item positions are needed.
+
+The keyboard follows the visible menu opened at the context click or the
+related submenu at the current pointer. WinUI can send its keys through
+a focused input site belonging to the popup owner on the same thread.
+When a command closes a menu, a late key release cannot reach the editor
+underneath. Applications still need to expose usable accessibility patterns
+or handle local window messages.
+
+Run `xmake run taskbar_action_test` for simulated button and menu routing. To verify
 discovery on a live virtual output, pass `--probe DISPLAYn x y` to the built
 test binary with the actual device label and a button's physical screen
-coordinates. The probe cancels before activation. It checks only hit testing.
+coordinates. Use `--probe-menu DISPLAYn x y` for a visible menu item and
+its keyboard destination. Both probes cancel before activation.
 The `windows_mouse_controller_safety_test` target covers spanning-window
 geometry, hover, click targeting, drag and stale-window rejection.
 

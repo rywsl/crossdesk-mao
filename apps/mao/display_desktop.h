@@ -84,6 +84,7 @@ class WindowsDesktop {
                const char* stream_id,
                const MiniRtcNativeVideoFrame* native_frame);
   void RebuildDisplays();
+  VirtualKeyboard::Destination VirtualKeyTarget();
   bool ReleaseVirtualKeys();
   void ConfigurePhysicalMouseIsolation();
   void RestorePhysicalMouseIsolation();

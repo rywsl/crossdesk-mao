@@ -11,7 +11,7 @@
 // calls Finish, clicks, activates or queries any text from a real control.
 int main(int argc, char** argv) {
 #ifdef _WIN32
-  if (argc == 5 && std::string(argv[1]) == "--probe") {
+  if (argc == 5 && (std::string(argv[1]) == "--probe" || std::string(argv[1]) == "--probe-menu")) {
     crossdesk::ScopedWindowsPhysicalCoordinates dpi;
     const std::string device = std::string("\\\\.\\") + argv[2];
     const POINT point{std::stol(argv[3]),std::stol(argv[4])};
@@ -21,10 +21,13 @@ int main(int argc, char** argv) {
         std::wstring(device.begin(),device.end()) != info.szDevice ||
         !crossdesk::IsVddDisplayDevice(info.szDevice)) return 20;
     const auto root = GetAncestor(WindowFromPhysicalPoint(point),GA_ROOT);
-    crossdesk::TaskbarAction action;
+    using crossdesk::DisplayAction;
+    const bool menu = std::string(argv[1]) == "--probe-menu";
+    DisplayAction action(menu ? DisplayAction::Kind::popup : DisplayAction::Kind::taskbar);
     if (!action.Begin(root,info.rcMonitor,point)) return 21;
     action.Cancel();
-    std::cout << "Virtual taskbar button resolved and cancelled without activation\n";
+    if (menu && !DisplayAction::PopupKeyboard(root,info.rcMonitor,point)) return 22;
+    std::cout << "Virtual display control resolved and cancelled without activation\n";
     return 0;
   }
 #endif
@@ -98,6 +101,27 @@ int main(int argc, char** argv) {
         ++actions;
         return pattern == Pattern::invoke;
       }) || actions != 3) return 18;
+  if (MenuPattern(true, true, false, false) != Pattern::expand ||
+      MenuPattern(false, true, true, false) != Pattern::invoke ||
+      MenuPattern(false, false, true, true) != Pattern::toggle ||
+      MenuPattern(false, false, false, true) != Pattern::select ||
+      MenuPattern(false, false, false, false) != Pattern::none) return 19;
+  other = button;
+  ++other.owner;
+  if (!reject(other)) return 20;
+  other = button;
+  --other.bounds.right;
+  if (!reject(other)) return 21;
+  auto parent = button;
+  parent.pattern = Pattern::expand;
+  auto submenu = button;
+  ++submenu.root;
+  ++submenu.runtime_id.back();
+  submenu.pattern = Pattern::invoke;
+  if (!gesture.Begin(parent) || gesture.Finish(submenu, send) || actions != 3) return 22;
+  auto execute = [&](Pattern pattern) { ++actions; return pattern == Pattern::invoke; };
+  if (!gesture.Begin(submenu) || !gesture.Finish(submenu, execute) ||
+      gesture.Finish(submenu, execute) || actions != 4) return 23;
   std::cout << "Taskbar gesture checks passed\n";
   return 0;
 }

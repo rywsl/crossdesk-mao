@@ -37,7 +37,7 @@ class PlatformMouseController final : public MouseController {
   int SendMouseCommandForDisplay(RemoteAction remote_action, int display_index,
                                  bool independent_pointer,
                                  uint64_t modifier_flags = 0) override;
-  void* IndependentKeyboardTarget(int display_index) override;
+  void* IndependentKeyboardTarget(int display_index, bool* popup = nullptr) override;
   bool SupportsNativeTouch() const override;
   bool InjectTouch(const std::vector<TouchContact>& frame, const DisplayInfo& display) override;
   void ClearTouchTapHistory() override;
@@ -79,8 +79,10 @@ class PlatformMouseController final : public MouseController {
     RECT bounds;
     std::string display_name;
     POINT hit;
+    bool popup;  // Remember this even if invoking a command destroys the HWND.
     bool operator==(const WindowTarget& other) const {
-      return window == other.window && root == other.root && pid == other.pid &&
+      return window == other.window && root == other.root && popup == other.popup &&
+             pid == other.pid &&
              thread == other.thread && window_class == other.window_class &&
              monitor == other.monitor && display_name == other.display_name &&
              EqualRect(&bounds, &other.bounds);

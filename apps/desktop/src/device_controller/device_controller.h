@@ -63,7 +63,7 @@ class MouseController : public DeviceController {
       const std::vector<DisplayInfo>&) {}
   // Only the platform implementation can resolve an independent click into
   // a currently valid, display-local keyboard destination.
-  virtual void* IndependentKeyboardTarget(int) { return nullptr; }
+  virtual void* IndependentKeyboardTarget(int, bool* = nullptr) { return nullptr; }
 };
 
 // Hooks for multi-event text injection, called synchronously by the input worker.

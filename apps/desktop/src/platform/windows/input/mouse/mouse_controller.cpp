@@ -335,7 +335,9 @@ bool PlatformMouseController::InjectTouch(const std::vector<TouchContact>& frame
 
 struct PlatformMouseController::ClickState {
   TaskbarAction taskbar;
-  bool taskbar_down = false;
+  DisplayAction menu{DisplayAction::Kind::popup};
+  DisplayAction* pending = nullptr;
+  std::optional<WindowTarget> anchor;
   bool rejected = false;
   std::optional<WindowTarget> last;
   Clock::time_point when{};
@@ -343,7 +345,9 @@ struct PlatformMouseController::ClickState {
 
   void Cancel() {
     taskbar.Cancel();
-    taskbar_down = false;
+    menu.Cancel();
+    pending = nullptr;
+    anchor.reset();
     rejected = false;
     last.reset();
   }
@@ -428,8 +432,9 @@ struct PlatformMouseController::WindowRoute {
     const auto thread = GetWindowThreadProcessId(hit, &pid);
     const auto atom = GetClassLongPtrW(hit, GCW_ATOM);
     if (!thread || !pid || !atom) return std::nullopt;
-    WindowTarget target{hit, GetAncestor(hit, GA_ROOT), pid, thread, atom,
-                        monitor, bounds, display->name, point};
+    const auto root = GetAncestor(hit, GA_ROOT);
+    WindowTarget target{hit, root, pid, thread, atom, monitor, bounds, display->name,
+                        point, DisplayAction::IsPopup(root)};
     if (!Current(target)) return std::nullopt;
     return target;
   }
@@ -437,29 +442,37 @@ struct PlatformMouseController::WindowRoute {
   bool Post(const WindowTarget& target, MouseMessage action, POINT position,
             unsigned pressed, unsigned button, int delta) const {
     if (!Current(target) || !PtInRect(&target.bounds, position)) return false;
-    // The Windows 11 taskbar can expose an actionable XAML button under a
-    // non-interactive native pane. Consume a paired gesture exactly once.
-    if (clicks && clicks->taskbar_down) {
+    // A paired UIA gesture belongs to one precise button or menu item.
+    // A rejected release must not be retried as a window message.
+    if (clicks && clicks->pending) {
+      auto& pending = *clicks->pending;
       if (action == MouseMessage::up && button == 0) {
-        clicks->taskbar_down = false;
-        if (!display) clicks->taskbar.Cancel();
-        else clicks->rejected = !clicks->taskbar.Finish(target.root, target.bounds, position);
-        // The up is consumed even if a control disappeared. Retrying it
-        // through the normal pending-up path would deliver a second action.
+        clicks->pending = nullptr;
+        if (!display) pending.Cancel();
+        else clicks->rejected = !pending.Finish(target.root, target.bounds, position);
         return true;
       }
       if (action == MouseMessage::move) {
         if (std::abs(target.hit.x - position.x) > 4 || std::abs(target.hit.y - position.y) > 4)
-          clicks->taskbar.Cancel();
+          pending.Cancel();
         return true;
       }
     }
-    if (clicks && display && action == MouseMessage::down && button == 0 &&
-        pressed == 1 && TaskbarAction::IsTaskbar(target.root) &&
-        clicks->taskbar.Begin(target.root, target.bounds, position)) {
-      clicks->taskbar_down = true;
-      clicks->last.reset();
-      return true;
+    if (clicks && display) {
+      const bool popup = target.popup;
+      if (action == MouseMessage::leave) clicks->menu.ClearHover();
+      if (popup && action == MouseMessage::move && !pressed)
+        clicks->menu.Hover(target.root, target.bounds, position);
+      if (action == MouseMessage::down && !popup) clicks->anchor.reset();
+      if (action == MouseMessage::down && button == 0 && pressed == 1) {
+        auto& control = popup ? clicks->menu : clicks->taskbar;
+        if ((popup || TaskbarAction::IsTaskbar(target.root)) &&
+            control.Begin(target.root, target.bounds, position)) {
+          clicks->pending = &control;
+          clicks->last.reset();
+          return true;
+        }
+      }
     }
     if (action == MouseMessage::leave)
       return PostMessageW(target.window, WM_MOUSELEAVE, 0, 0) != FALSE;
@@ -500,7 +513,11 @@ struct PlatformMouseController::WindowRoute {
     }
     if (position.x != static_cast<SHORT>(position.x) ||
         position.y != static_cast<SHORT>(position.y)) return false;
-    if (PostMessageW(target.window, message, state, MAKELPARAM(position.x, position.y))) return true;
+    if (PostMessageW(target.window, message, state, MAKELPARAM(position.x, position.y))) {
+      if (clicks && display && action == MouseMessage::up && button == 1 &&
+          !target.popup) clicks->anchor = target;
+      return true;
+    }
     if (action != MouseMessage::move)
       LOG_WARN("Display window rejected a pointer message: error={}", GetLastError());
     return false;
@@ -695,18 +712,40 @@ int PlatformMouseController::SendSyntheticMouseCommand(
   }
   if (!sent && !independent_mouse_.pressed()) clicks_->Cancel();
   if ((!sent || clicks_->rejected) && mouse.flag != MouseFlag::move)
-    LOG_WARN("Independent pointer target unavailable: taskbar={}, button={}", clicks_->rejected, button);
+    LOG_WARN("Independent pointer target unavailable: rejected={}, button={}", clicks_->rejected, button);
   return sent && !clicks_->rejected ? 0 : -2;
 }
 
-void* PlatformMouseController::IndependentKeyboardTarget(int display_index) {
-  const auto& clicked = independent_mouse_.keyboard_target();
+void* PlatformMouseController::IndependentKeyboardTarget(int display_index, bool* popup) {
+  if (popup) *popup = false;
+  auto clicked = independent_mouse_.keyboard_target();
   if (!clicked) return nullptr;
   std::lock_guard lock(display_info_mutex_);
   if (display_index < 0 || static_cast<std::size_t>(display_index) >= display_info_list_.size())
     return nullptr;
   ScopedWindowsPhysicalCoordinates coordinates;
   WindowRoute route{&display_info_list_[display_index]};
+  // A menu can appear asynchronously over the original context click.
+  // The child popup may have a different root than either the editor or
+  // its parent menu. Check both the current point and the opening point.
+  const auto& anchor = clicks_->anchor;
+  const bool anchored = anchor && route.Current(*anchor);
+  if (clicked->popup || anchored) {
+    const bool clicked_menu = clicked->popup && route.Current(*clicked);
+    auto related = [&](const std::optional<WindowTarget>& hit) {
+      return hit && hit->popup &&
+             ((anchored && hit->pid == anchor->pid) ||
+              (clicked_menu && hit->pid == clicked->pid && hit->thread == clicked->thread));
+    };
+    auto menu = route.Hit(independent_mouse_.position().value_or(clicked->hit));
+    if (!related(menu) && anchored) menu = route.Hit(anchor->hit);
+    if (related(menu)) {
+      if (popup) *popup = true;
+      return DisplayAction::PopupKeyboard(menu->root, menu->bounds, menu->hit);
+    }
+    // Restore only the verified opener after the menu disappears.
+    if (clicked->popup && anchored && !clicked_menu) clicked = anchor;
+  }
   if (!route.Current(*clicked)) return nullptr;
   // Recheck an unclicked hover against the current z-order. Never redirect
   // keystrokes to whichever window replaced the original target.

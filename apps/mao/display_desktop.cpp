@@ -674,9 +674,7 @@ bool WindowsDesktop::Input(const RemoteAction& action) {
   if (static_cast<std::size_t>(display_index_) >= displays_.size()) return false;
   if (action.type != ControlType::keyboard && action.type != ControlType::text_input) return false;
   if (displays_[display_index_].kind == "virtual") {
-    const auto resolve = [this] {
-      return static_cast<HWND>(mouse_->IndependentKeyboardTarget(display_index_));
-    };
+    const auto resolve = [this] { return VirtualKeyTarget(); };
     const auto result = action.type == ControlType::text_input
         ? virtual_keyboard_.Text(action.text, resolve, PostMessageW)
         : virtual_keyboard_.Key(static_cast<UINT>(action.k.key_value),
@@ -699,11 +697,15 @@ bool WindowsDesktop::Input(const RemoteAction& action) {
   return true;
 }
 
+VirtualKeyboard::Destination WindowsDesktop::VirtualKeyTarget() {
+  if (display_index_ < 0 || !mouse_) return {};
+  bool popup = false;
+  auto window = static_cast<HWND>(mouse_->IndependentKeyboardTarget(display_index_, &popup));
+  return {window, popup};
+}
+
 bool WindowsDesktop::ReleaseVirtualKeys() {
-  return virtual_keyboard_.Release([this]() -> HWND {
-    if (display_index_ < 0 || !mouse_) return nullptr;
-    return static_cast<HWND>(mouse_->IndependentKeyboardTarget(display_index_));
-  }, PostMessageW);
+  return virtual_keyboard_.Release([this] { return VirtualKeyTarget(); }, PostMessageW);
 }
 
 bool WindowsDesktop::Release() {
