@@ -4,6 +4,25 @@
 
 using namespace crossdesk::shell_launch;
 
+static bool Unattributed(const Result& result) {
+  return !result.pid && !result.created.dwLowDateTime && !result.created.dwHighDateTime;
+}
+
+static bool LocalAliases() {
+  std::wstring path(32768, 0), alias(32768, 0), first, second;
+  const auto count = GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
+  if (!count || count >= path.size()) return false;
+  path.resize(count);
+  auto image = detail::LocalImage(path, first);
+  if (!image) return false;
+  // On a volume without 8.3 names this can simply return the original path.
+  const auto size = GetShortPathNameW(path.c_str(), alias.data(), static_cast<DWORD>(alias.size()));
+  if (!size || size >= alias.size()) return false;
+  alias.resize(size);
+  auto other = detail::LocalImage(alias, second);
+  return other && detail::SamePath(first, second);
+}
+
 int wmain(int argc, wchar_t** argv) {
   if (argc >= 2 && (std::wstring(argv[1]) == L"--resolve" ||
                     std::wstring(argv[1]) == L"--resolve-mta")) {
@@ -13,8 +32,13 @@ int wmain(int argc, wchar_t** argv) {
     if (mta && FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) return 23;
     const auto resolved = Resolve(id);
     if (mta) CoUninitialize();
-    if (!resolved || resolved->dispatched || resolved->pid ||
+    if (!resolved || resolved->dispatched || !Unattributed(*resolved) ||
         !detail::SamePath(resolved->app_id, id)) return 21;
+    if (detail::ImageSyntax(id)) {
+      std::wstring canonical;
+      if (!detail::LocalImage(id, canonical) || !detail::SamePath(resolved->image_path, canonical))
+        return 24;
+    }
     std::cout << "Resolved without dispatch. Local image verified: "
               << !resolved->image_path.empty() << '\n';
     return 0;
@@ -52,13 +76,13 @@ int wmain(int argc, wchar_t** argv) {
            !request->lpFile && !request->lpParameters && !std::wcscmp(request->lpVerb, L"open");
   };
   detail::DispatchItem(result, root, monitor, &pidl, fake);
-  if (calls != 1 || !result.dispatched || result.pid != 0) return 5;
+  if (calls != 1 || !result.dispatched || !Unattributed(result)) return 5;
   result = {};
   detail::DispatchItem(result, root, monitor, &pidl, [&](SHELLEXECUTEINFOW*) {
     ++calls;
     return FALSE;
   });
-  if (calls != 2 || result.dispatched || result.pid) return 6;
+  if (calls != 2 || result.dispatched || !Unattributed(result)) return 6;
   if (Open(nullptr, monitor, L"test").dispatched || Open(root, nullptr, L"test").dispatched) return 7;
   result.image_path = L"C:\\Program Files\\Example\\binary.EXE";
   result.app_id = L"Never pass this to the command line";
@@ -77,7 +101,37 @@ int wmain(int argc, wchar_t** argv) {
            static_cast<LONG>(startup->dwY) == work.top;
   };
   detail::DispatchImage(result, work, create);
-  if (calls != 3 || !result.dispatched || result.pid != 123) return 8;
+  if (calls != 3 || !result.dispatched || !Unattributed(result)) return 8;
+  if (!LocalAliases()) return 9;
+
+  // Mock successful launches using handles to this test process only.
+  FILETIME created{}, exited{}, kernel{}, user{};
+  if (!GetProcessTimes(GetCurrentProcess(), &created, &exited, &kernel, &user)) return 10;
+  auto handle = [] { return OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE,
+                                        GetCurrentProcessId()); };
+  auto identified = [&] {
+    return result.dispatched && result.pid == GetCurrentProcessId() &&
+           !CompareFileTime(&result.created, &created);
+  };
+  detail::DispatchItem(result, root, monitor, &pidl, [&](SHELLEXECUTEINFOW* request) {
+    request->hProcess = handle();
+    return fake(request);
+  });
+  if (calls != 4 || !identified()) return 11;
+  result.pid = 0;
+  result.created = {};
+  detail::DispatchImage(result, work, [&](LPCWSTR path, LPWSTR command,
+        LPSECURITY_ATTRIBUTES security, LPSECURITY_ATTRIBUTES thread, BOOL inherit,
+        DWORD flags, LPVOID env, LPCWSTR dir, LPSTARTUPINFOW startup, LPPROCESS_INFORMATION info) {
+    if (!create(path, command, security, thread, inherit, flags, env, dir, startup, info))
+      return false;
+    info->hProcess = handle();
+    info->dwProcessId = GetCurrentProcessId();
+    return true;
+  });
+  if (calls != 5 || !identified()) return 12;
+  detail::DispatchItem(result, root, monitor, &pidl, fake);
+  if (calls != 6 || !result.dispatched || !Unattributed(result)) return 13;
   std::cout << "PASS shell identifier validation and single dispatch\n";
   return 0;
 }

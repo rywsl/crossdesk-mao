@@ -21,6 +21,7 @@ struct Result {
   DWORD pid = 0;
   std::wstring app_id;
   std::wstring image_path;
+  FILETIME created{};
 };
 
 namespace detail {
@@ -80,7 +81,7 @@ inline bool SamePath(const std::wstring& a, const std::wstring& b) {
 
 // Keep the image open without write/delete sharing through dispatch. Refuse
 // redirected directories as well as mapped drives, devices and alternate streams.
-inline Handle LocalImage(const std::wstring& path) {
+inline Handle LocalImage(const std::wstring& path, std::wstring& canonical) {
   if (!ImageSyntax(path) || GetDriveTypeW(path.substr(0, 3).c_str()) != DRIVE_FIXED) return {};
   for (auto end = path.find(L'\\', 3); end != path.npos; end = path.find(L'\\', end + 1)) {
     const auto attributes = GetFileAttributesW(path.substr(0, end).c_str());
@@ -99,7 +100,20 @@ inline Handle LocalImage(const std::wstring& path) {
                                               static_cast<DWORD>(final_path.size()), 0);
   if (!count || count >= final_path.size()) return {};
   final_path.resize(count);
-  if (final_path.compare(0, 4, L"\\\\?\\") || !SamePath(final_path.substr(4), path)) return {};
+  if (final_path.compare(0, 4, L"\\\\?\\")) return {};
+  final_path.erase(0, 4);
+  if (!ImageSyntax(final_path)) return {};
+  // Windows can report a taskbar or process image using 8.3 aliases. Allow
+  // only an exact long-name expansion matching the already pinned file.
+  if (!SamePath(final_path, path)) {
+    std::wstring expanded(32768, 0);
+    const auto size = GetLongPathNameW(path.c_str(), expanded.data(),
+                                       static_cast<DWORD>(expanded.size()));
+    if (!size || size >= expanded.size()) return {};
+    expanded.resize(size);
+    if (!SamePath(final_path, expanded)) return {};
+  }
+  canonical = std::move(final_path);
   return image;
 }
 
@@ -119,9 +133,8 @@ inline std::optional<LUID> Logon(HANDLE process) {
 struct RunningImage {
   const std::wstring& requested;
   LUID logon;
-  std::wstring verified;
   Handle process;
-  static BOOL CALLBACK Visit(HWND window, LPARAM context) {
+  static BOOL CALLBACK Visit(HWND window, LPARAM context) noexcept try {
     auto& state = *reinterpret_cast<RunningImage*>(context);
     DWORD pid = 0;
     if (!IsWindowVisible(window) || !GetWindowThreadProcessId(window, &pid) || !pid ||
@@ -129,31 +142,32 @@ struct RunningImage {
     Handle process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, pid));
     wchar_t path[32768]{};
     DWORD count = 32768;
-    if (!process || !QueryFullProcessImageNameW(process.get(), 0, path, &count) ||
-        count != state.requested.size() ||
-        CompareStringOrdinal(state.requested.c_str(), -1, path, -1, TRUE) != CSTR_EQUAL)
+    if (!process || !QueryFullProcessImageNameW(process.get(), 0, path, &count))
       return TRUE;
+    if (CompareStringOrdinal(state.requested.c_str(), -1, path, -1, TRUE) != CSTR_EQUAL) {
+      if (!std::wcschr(path, L'~') ||
+          CompareStringOrdinal(state.requested.c_str(), 1, path, 1, TRUE) != CSTR_EQUAL)
+        return TRUE;
+      std::wstring expanded;
+      if (!LocalImage(path, expanded) || !SamePath(state.requested, expanded)) return TRUE;
+    }
     const auto logon = Logon(process.get());
     if (!logon || state.logon.LowPart != logon->LowPart ||
         state.logon.HighPart != logon->HighPart) return TRUE;
-    state.verified.assign(path, count);
     state.process = std::move(process);
     return FALSE;
-  }
+  } catch (...) { return FALSE; }
 };
 
 inline bool VerifyRunning(const std::wstring& path, LUID logon, Result& result,
                           Handle& image, HWND required = nullptr) {
-  if (!ImageSyntax(path)) return false;
-  RunningImage candidate{path, logon};
-  candidate.verified.reserve(path.size());  // No allocations inside the Win32 callback.
+  image = LocalImage(path, result.image_path);
+  if (!image) return false;
+  RunningImage candidate{result.image_path, logon};
   const auto context = reinterpret_cast<LPARAM>(&candidate);
   if (required) RunningImage::Visit(required, context);
   else EnumWindows(RunningImage::Visit, context);
-  if (!candidate.process || !(image = LocalImage(candidate.verified)) ||
-      WaitForSingleObject(candidate.process.get(), 0) != WAIT_TIMEOUT) return false;
-  result.image_path = std::move(candidate.verified);
-  return true;
+  return candidate.process && WaitForSingleObject(candidate.process.get(), 0) == WAIT_TIMEOUT;
 }
 
 inline std::wstring Property(IShellItem2* item, REFPROPERTYKEY key) {
@@ -204,14 +218,27 @@ inline bool Registered(const std::wstring& id, LUID logon, Result& result,
     // allow an unresolvable classic shortcut to bypass local image checks.
     if (!InstalledPackage(id)) return false;
   } else {
-    image = LocalImage(path);
+    image = LocalImage(path, result.image_path);
     if (!image) return false;
-    result.image_path = path;
   }
   PIDLIST_ABSOLUTE raw = nullptr;
   if (FAILED(SHGetIDListFromObject(item.Get(), &raw)) || !raw) return false;
   pidl.reset(raw);
   return true;
+}
+
+// Only a live handle from this dispatch can establish process identity.
+// Keep the PID and creation time together, or return neither.
+inline void RecordProcess(Result& result, HANDLE process) {
+  result.pid = 0;
+  result.created = {};
+  if (!result.dispatched || !process || process == INVALID_HANDLE_VALUE) return;
+  const DWORD pid = GetProcessId(process);
+  FILETIME created{}, exited{}, kernel{}, user{};
+  if (!pid || !GetProcessTimes(process, &created, &exited, &kernel, &user) ||
+      !(created.dwLowDateTime || created.dwHighDateTime)) return;
+  result.pid = pid;
+  result.created = created;
 }
 
 template <class Execute>
@@ -229,7 +256,7 @@ inline void DispatchItem(Result& result, HWND root, HMONITOR monitor,
   Handle process(request.hProcess);
   // A shell namespace activation can succeed without creating a process.
   // Never issue a second launch in that case.
-  if (result.dispatched && process) result.pid = GetProcessId(process.get());
+  RecordProcess(result, process.get());
 }
 
 template <class Create>
@@ -244,11 +271,10 @@ inline void DispatchImage(Result& result, const RECT& work, Create create) {
   // copied from the verified process image. Elevation-required images fail.
   auto command = L"\"" + result.image_path + L"\"";
   const auto directory = result.image_path.substr(0, result.image_path.find_last_of(L'\\') + 1);
-  if (!create(result.image_path.c_str(), command.data(), nullptr, nullptr, FALSE,
-              0, nullptr, directory.c_str(), &startup, &process)) return;
+  result.dispatched = create(result.image_path.c_str(), command.data(), nullptr, nullptr, FALSE,
+                             0, nullptr, directory.c_str(), &startup, &process) != FALSE;
   Handle thread(process.hThread), app(process.hProcess);
-  result.dispatched = true;
-  result.pid = process.dwProcessId;
+  RecordProcess(result, app.get());
 }
 
 // Shell extensions may require an STA. The caller can be a UI Automation MTA.
@@ -284,7 +310,7 @@ inline std::optional<Result> Lookup(const std::wstring& id, HWND root, HMONITOR 
       if (!Registered(id, *logon, result, pidl, image)) return {};
     } else {
       if (!VerifyRunning(id, *logon, result, image)) return {};
-      result.app_id = result.image_path;
+      result.app_id = id;
     }
     if (!root) return result;
     MONITORINFO info{sizeof(info)};
