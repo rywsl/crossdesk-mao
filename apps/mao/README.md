@@ -210,6 +210,15 @@ The last user releases the boundary unless another application has taken it
 over. The `windows_mouse_controller_safety_test` target exercises these cases
 using a simulated cursor without moving the system pointer.
 
+The independent Windows pointer maps Web coordinates to the selected display
+and posts mouse messages to the window under that point. It does not inject
+touch, activate windows, or move the system cursor. Drags keep their original
+target until release. On virtual displays, keyboard events require a successful
+click and go to the validated window or a focused child on the same display.
+Missing or stale targets and rejected messages do not fall back to global
+input. Applications that require foreground activation, raw input, or native
+non-client gestures may not respond to window messages.
+
 The bind object may include an optional `applications` object for the host-side
 application MCP broker. Each key is a registered application identifier and
 each value contains `revision`, `generation` and a bounded `tools` array. A

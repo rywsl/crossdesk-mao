@@ -17,6 +17,7 @@
 #include "windows_input_injector.h"
 #include "windows_input_marker.h"
 #include "windows_thread_dpi.h"
+#include "screen_capturer/display_label.h"
 
 namespace crossdesk {
 
@@ -359,14 +360,86 @@ void PlatformMouseController::UpdateDisplayInfoList(
            display_info_list_.size());
 }
 
+
+// MAO's independent route must never synthesize a system touch or move.
+// Resolve each unpressed event on the selected display and revalidate the
+// original HWND, thread, class, root and output before posting a drag or up.
+struct PlatformMouseController::WindowRoute {
+  const DisplayInfo* display = nullptr;
+
+  static bool OnMonitor(HWND window, HMONITOR monitor) {
+    return window && IsWindowVisible(window) && IsWindowEnabled(window) &&
+           MonitorFromWindow(window, MONITOR_DEFAULTTONULL) == monitor;
+  }
+
+  bool Current(const WindowTarget& target) const {
+    MONITORINFOEXW monitor{};
+    monitor.cbSize = sizeof(monitor);
+    DWORD pid = 0;
+    if (!GetMonitorInfoW(target.monitor, &monitor) ||
+        !EqualRect(&monitor.rcMonitor, &target.bounds) ||
+        GetDisplayLabel(monitor.szDevice) != target.display_name ||
+        (display && (display->name != target.display_name ||
+                     display->left != target.bounds.left || display->top != target.bounds.top ||
+                     display->right != target.bounds.right || display->bottom != target.bounds.bottom)) ||
+        !OnMonitor(target.window, target.monitor) || !OnMonitor(target.root, target.monitor) ||
+        IsIconic(target.root) || GetAncestor(target.window, GA_ROOT) != target.root ||
+        GetWindowThreadProcessId(target.window, &pid) != target.thread || pid != target.pid ||
+        GetClassLongPtrW(target.window, GCW_ATOM) != target.window_class) return false;
+    return true;
+  }
+
+  std::optional<WindowTarget> Hit(POINT point) const {
+    if (!display) return std::nullopt;
+    const auto monitor = MonitorFromPoint(point, MONITOR_DEFAULTTONULL);
+    const RECT bounds{display->left, display->top, display->right, display->bottom};
+    if (!monitor || !PtInRect(&bounds, point)) return std::nullopt;
+    const HWND hit = WindowFromPhysicalPoint(point);
+    if (!hit || hit == GetDesktopWindow()) return std::nullopt;
+    DWORD pid = 0;
+    const auto thread = GetWindowThreadProcessId(hit, &pid);
+    const auto atom = GetClassLongPtrW(hit, GCW_ATOM);
+    if (!thread || !pid || !atom) return std::nullopt;
+    WindowTarget target{hit, GetAncestor(hit, GA_ROOT), pid, thread, atom,
+                        monitor, bounds, display->name};
+    if (!Current(target)) return std::nullopt;
+    return target;
+  }
+
+  bool Post(const WindowTarget& target, MouseMessage action, POINT position,
+            unsigned pressed, unsigned button, int delta) const {
+    if (!Current(target) || !PtInRect(&target.bounds, position)) return false;
+    if (action == MouseMessage::leave)
+      return PostMessageW(target.window, WM_MOUSELEAVE, 0, 0) != FALSE;
+    static constexpr UINT down[] = {WM_LBUTTONDOWN, WM_RBUTTONDOWN, WM_MBUTTONDOWN};
+    static constexpr UINT up[] = {WM_LBUTTONUP, WM_RBUTTONUP, WM_MBUTTONUP};
+    const auto keys = ((pressed & 1) ? MK_LBUTTON : 0) |
+                      ((pressed & 2) ? MK_RBUTTON : 0) |
+                      ((pressed & 4) ? MK_MBUTTON : 0);
+    UINT message = WM_MOUSEMOVE;
+    WPARAM state = keys;
+    if (action == MouseMessage::horizontal || action == MouseMessage::vertical) {
+      message = action == MouseMessage::horizontal ? WM_MOUSEHWHEEL : WM_MOUSEWHEEL;
+      state = MAKEWPARAM(keys, std::clamp(delta, -32768, 32767));
+    } else {
+      if (!ScreenToClient(target.window, &position)) return false;
+      if (action == MouseMessage::down) {
+        RECT client{};
+        if (!GetClientRect(target.window, &client) || !PtInRect(&client, position)) return false;
+        message = down[button];
+      } else if (action == MouseMessage::up) {
+        message = up[button];
+      }
+    }
+    if (position.x != static_cast<SHORT>(position.x) ||
+        position.y != static_cast<SHORT>(position.y)) return false;
+    return PostMessageW(target.window, message, state, MAKELPARAM(position.x, position.y)) != FALSE;
+  }
+};
+
 int PlatformMouseController::Destroy() {
   finger_.reset();
   ClearTouchTapHistory();
-  SendSyntheticMouseUp();
-  if (synthetic_mouse_device_) destroy_touch(
-      static_cast<HSYNTHETICPOINTERDEVICE>(synthetic_mouse_device_));
-  synthetic_mouse_device_ = nullptr;
-  synthetic_mouse_position_valid_ = false;
   if (touch_device_) destroy_touch(static_cast<HSYNTHETICPOINTERDEVICE>(touch_device_));
   touch_device_ = nullptr;
   if (pen_device_) destroy_touch(static_cast<HSYNTHETICPOINTERDEVICE>(pen_device_));
@@ -376,8 +449,10 @@ int PlatformMouseController::Destroy() {
 
 unsigned PlatformMouseController::ReleasePressedButtons(unsigned mask) {
   mask &= kAllMouseButtons;
-  if (synthetic_mouse_contact_ && (mask & kLeftButton)) {
-    if (!SendSyntheticMouseUp()) return mask & ~pressed_buttons_.load();
+  if (independent_mouse_.position() || independent_mouse_.pressed()) {
+    ScopedWindowsPhysicalCoordinates coordinates;
+    WindowRoute route;
+    mask = independent_mouse_.Release(route, mask);
   }
   const unsigned pressed = pressed_buttons_.load() & mask;
   if (!pressed) return mask;
@@ -417,13 +492,17 @@ int PlatformMouseController::SendMouseCommandForDisplay(RemoteAction remote_acti
         display_info_list_[display_index].height <= 0) {
       LOG_WARN("Mouse command skipped, invalid display_index={}, displays={}",
                display_index, display_info_list_.size());
-      return -1;
+      return independent_pointer ? -2 : -1;
     }
     display = display_info_list_[display_index];
   }
   if (independent_pointer)
     return SendSyntheticMouseCommand(remote_action, display);
-  if (synthetic_mouse_contact_ && !SendSyntheticMouseUp()) return -1;
+  if (const auto held = independent_mouse_.pressed()) {
+    ScopedWindowsPhysicalCoordinates coordinates;
+    WindowRoute route;
+    if (independent_mouse_.Release(route, held) != held) return -1;
+  }
 
   last_tap_.reset();
   std::unique_lock<std::mutex> geometry_lock(display_info_mutex_);
@@ -512,108 +591,56 @@ int PlatformMouseController::SendMouseCommandForDisplay(RemoteAction remote_acti
 
 int PlatformMouseController::SendSyntheticMouseCommand(
     const RemoteAction& remote_action, const DisplayInfo& display) {
-  if (remote_action.type != ControlType::mouse || !create_touch || !inject_touch ||
-      !destroy_touch || display.width <= 0 || display.height <= 0)
-    return -1;
-  if (remote_action.m.relative && remote_action.m.flag != MouseFlag::move &&
-      !synthetic_mouse_position_valid_) {
-    synthetic_mouse_position_ = {display.left + display.width / 2,
-                                 display.top + display.height / 2};
-    synthetic_mouse_position_valid_ = true;
+  const auto& mouse = remote_action.m;
+  if (remote_action.type != ControlType::mouse || display.width <= 0 || display.height <= 0)
+    return -2;
+  POINT position = independent_mouse_.position().value_or(
+      POINT{display.left + display.width / 2, display.top + display.height / 2});
+  if (!mouse.relative) {
+    if (!std::isfinite(mouse.x) || !std::isfinite(mouse.y)) return -2;
+    position.x = MouseDisplayCoordinate(mouse.x, display.left, display.width);
+    position.y = MouseDisplayCoordinate(mouse.y, display.top, display.height);
+  } else if (mouse.flag == MouseFlag::move) {
+    if (!std::isfinite(mouse.dx) || !std::isfinite(mouse.dy)) return -2;
+    position.x = std::lround(std::clamp<double>(position.x + mouse.dx, display.left, display.right - 1));
+    position.y = std::lround(std::clamp<double>(position.y + mouse.dy, display.top, display.bottom - 1));
   }
-  POINT position = synthetic_mouse_position_;
-  if (!remote_action.m.relative) {
-    if (!std::isfinite(remote_action.m.x) || !std::isfinite(remote_action.m.y)) return -1;
-    position.x = MouseDisplayCoordinate(remote_action.m.x, display.left, display.width);
-    position.y = MouseDisplayCoordinate(remote_action.m.y, display.top, display.height);
-  } else if (remote_action.m.flag == MouseFlag::move) {
-    if (!std::isfinite(remote_action.m.dx) || !std::isfinite(remote_action.m.dy)) return -1;
-    if (!synthetic_mouse_position_valid_)
-      position = {display.left + display.width / 2, display.top + display.height / 2};
-    position.x = std::clamp<LONG>(
-        position.x + static_cast<LONG>(std::lround(remote_action.m.dx)),
-        static_cast<LONG>(display.left),
-        static_cast<LONG>(display.left + display.width - 1));
-    position.y = std::clamp<LONG>(
-        position.y + static_cast<LONG>(std::lround(remote_action.m.dy)),
-        static_cast<LONG>(display.top),
-        static_cast<LONG>(display.top + display.height - 1));
+  ScopedWindowsPhysicalCoordinates coordinates;
+  WindowRoute route{&display};
+  const int button = MouseButtonIndex(mouse.flag);
+  bool sent = false;
+  if (mouse.flag == MouseFlag::move) {
+    sent = independent_mouse_.Dispatch(route, MouseMessage::move, position);
+  } else if (button >= 0 && button < 3) {
+    sent = independent_mouse_.Dispatch(route,
+        IsMouseButtonUp(mouse.flag) ? MouseMessage::up : MouseMessage::down, position, button);
+  } else if (mouse.flag == MouseFlag::wheel_vertical || mouse.flag == MouseFlag::wheel_horizontal) {
+    const int delta = mouse.wheel_delta ? mouse.wheel_delta :
+        std::clamp(mouse.s, -273, 273) * WHEEL_DELTA;
+    sent = independent_mouse_.Dispatch(route, mouse.flag == MouseFlag::wheel_horizontal
+        ? MouseMessage::horizontal : MouseMessage::vertical, position, 0, delta);
   }
-  if (remote_action.m.flag != MouseFlag::move &&
-      remote_action.m.flag != MouseFlag::left_down &&
-      remote_action.m.flag != MouseFlag::left_up)
-    return -1;
-  if (!synthetic_mouse_device_) {
-    synthetic_mouse_device_ = create_touch(PT_TOUCH, 1, POINTER_FEEDBACK_DEFAULT);
-    if (!synthetic_mouse_device_) return -1;
-  }
-  ScopedWindowsPhysicalCoordinates physical_coordinates;
-  const POINT origin = VirtualDesktopOrigin();
-  POINTER_TYPE_INFO pointer{};
-  pointer.type = PT_TOUCH;
-  auto& info = pointer.touchInfo.pointerInfo;
-  info.pointerType = PT_TOUCH;
-  info.pointerId = 1;
-  info.ptPixelLocation = {position.x - origin.x, position.y - origin.y};
-  switch (remote_action.m.flag) {
-    case MouseFlag::move:
-      info.pointerFlags = POINTER_FLAG_UPDATE | POINTER_FLAG_INRANGE |
-                          (synthetic_mouse_contact_ ? POINTER_FLAG_INCONTACT : 0);
-      break;
-    case MouseFlag::left_down:
-      if (synthetic_mouse_contact_) return 0;
-      info.pointerFlags = POINTER_FLAG_DOWN | POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT;
-      break;
-    case MouseFlag::left_up:
-      if (!synthetic_mouse_contact_) return 0;
-      info.pointerFlags = POINTER_FLAG_UP;
-      break;
-    default: return -1;
-  }
-  touch_mouse_promotion.Cancel();
-  if (!inject_touch(static_cast<HSYNTHETICPOINTERDEVICE>(synthetic_mouse_device_),
-                    &pointer, 1)) {
-    const auto error = GetLastError();
-    LOG_WARN("Independent virtual-display pointer injection failed, error={}", error);
-    SetLastError(error);
-    return -1;
-  }
-  synthetic_mouse_position_ = position;
-  synthetic_mouse_position_valid_ = true;
-  if (remote_action.m.flag == MouseFlag::left_down) {
-    synthetic_mouse_contact_ = true;
-    pressed_buttons_.fetch_or(kLeftButton);
-  } else if (remote_action.m.flag == MouseFlag::left_up) {
-    synthetic_mouse_contact_ = false;
-    pressed_buttons_.fetch_and(~kLeftButton);
-  }
-  return 0;
+  return sent ? 0 : -2;
 }
 
-bool PlatformMouseController::SendSyntheticMouseUp() {
-  if (!synthetic_mouse_contact_) return true;
-  if (!synthetic_mouse_device_ || !inject_touch || !synthetic_mouse_position_valid_)
-    return false;
-  ScopedWindowsPhysicalCoordinates physical_coordinates;
-  const POINT origin = VirtualDesktopOrigin();
-  POINTER_TYPE_INFO pointer{};
-  pointer.type = PT_TOUCH;
-  auto& info = pointer.touchInfo.pointerInfo;
-  info.pointerType = PT_TOUCH;
-  info.pointerId = 1;
-  info.pointerFlags = POINTER_FLAG_UP;
-  info.ptPixelLocation = {synthetic_mouse_position_.x - origin.x,
-                          synthetic_mouse_position_.y - origin.y};
-  touch_mouse_promotion.Cancel();
-  if (!inject_touch(static_cast<HSYNTHETICPOINTERDEVICE>(synthetic_mouse_device_),
-                    &pointer, 1)) {
-    const auto error = GetLastError();
-    LOG_WARN("Independent virtual-display pointer release failed, error={}", error);
-    SetLastError(error);
-    return false;
+void* PlatformMouseController::IndependentKeyboardTarget(int display_index) {
+  const auto& clicked = independent_mouse_.clicked();
+  if (!clicked) return nullptr;
+  std::lock_guard lock(display_info_mutex_);
+  if (display_index < 0 || static_cast<std::size_t>(display_index) >= display_info_list_.size())
+    return nullptr;
+  ScopedWindowsPhysicalCoordinates coordinates;
+  WindowRoute route{&display_info_list_[display_index]};
+  if (!route.Current(*clicked)) return nullptr;
+  GUITHREADINFO gui{};
+  gui.cbSize = sizeof(gui);
+  if (GetGUIThreadInfo(clicked->thread, &gui) && gui.hwndFocus &&
+      GetAncestor(gui.hwndFocus, GA_ROOT) == clicked->root &&
+      WindowRoute::OnMonitor(gui.hwndFocus, clicked->monitor)) {
+    DWORD pid = 0;
+    if (GetWindowThreadProcessId(gui.hwndFocus, &pid) == clicked->thread && pid == clicked->pid)
+      return gui.hwndFocus;
   }
-  synthetic_mouse_contact_ = false;
-  pressed_buttons_.fetch_and(~kLeftButton);
-  return true;
+  return clicked->window;
 }
 }  // namespace crossdesk

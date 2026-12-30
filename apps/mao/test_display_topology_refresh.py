@@ -140,22 +140,37 @@ class DisplayTopologyRefreshTest(unittest.TestCase):
         dispatch = display[display.index("bool WindowsDesktop::Input(") : display.index("bool WindowsDesktop::Release()")]
         self.assertNotIn("ClipCursor(", dispatch)
         self.assertNotIn("SetCursorPos(", display)
-        self.assertIn("returnmouse_->SendMouseCommandForDisplay(action,display_index_,true)==0;",
-                      "".join(dispatch.split()))
+        compact = "".join(dispatch.split())
+        self.assertIn("constautoresult=mouse_->SendMouseCommandForDisplay(action,display_index_,true);", compact)
+        self.assertIn('Require(result!=-2,"input_target_unavailable");', compact)
+        self.assertIn("returnresult==0;", compact)
         self.assertNotIn("SendMouseCommand(", dispatch)
         route = mouse[mouse.index("int PlatformMouseController::SendMouseCommandForDisplay(") :
                       mouse.index("int PlatformMouseController::SendSyntheticMouseCommand(")]
         self.assertIn("if(independent_pointer)returnSendSyntheticMouseCommand(remote_action,display);",
                       "".join(route.split()))
         self.assertLess(route.index("return SendSyntheticMouseCommand"), route.index("SendInputOnUserDesktop"))
-        self.assertIn("create_touch(PT_TOUCH, 1", mouse)
-        synthetic = mouse[mouse.index("int PlatformMouseController::SendSyntheticMouseCommand") :
-                          mouse.index("bool PlatformMouseController::SendSyntheticMouseUp()")]
-        self.assertIn("inject_touch(", synthetic)
-        self.assertNotIn("SendInputOnUserDesktop", synthetic)
-        self.assertNotIn("SendInput(", synthetic)
-        self.assertNotIn("SetCursorPos(", synthetic)
-        self.assertNotIn("ClipCursor(", synthetic)
+        window = mouse[mouse.index("struct PlatformMouseController::WindowRoute") :
+                       mouse.index("int PlatformMouseController::Destroy()")]
+        synthetic = mouse[mouse.index("int PlatformMouseController::SendSyntheticMouseCommand") :]
+        for forbidden in ("SendInput", "PT_TOUCH", "create_touch", "inject_touch", "SetCursorPos(",
+                          "SetCapture(", "ClipCursor(", "SetForegroundWindow(", "SetFocus("):
+            self.assertNotIn(forbidden, window + synthetic)
+        self.assertIn("MouseDisplayCoordinate(mouse.x, display.left, display.width)", synthetic)
+        self.assertIn("MouseDisplayCoordinate(mouse.y, display.top, display.height)", synthetic)
+        for event in ("WM_MOUSEMOVE", "WM_MOUSELEAVE", "WM_MOUSEWHEEL", "WM_MOUSEHWHEEL",
+                      "WM_LBUTTONDOWN", "WM_LBUTTONUP", "WM_MBUTTONDOWN", "WM_MBUTTONUP",
+                      "WM_RBUTTONDOWN", "WM_RBUTTONUP"):
+            self.assertIn(event, window)
+        for guard in ("GetDisplayLabel(monitor.szDevice) != target.display_name",
+                      "GetAncestor(target.window, GA_ROOT) != target.root",
+                      "GetWindowThreadProcessId(target.window, &pid) != target.thread",
+                      "pid != target.pid", "MonitorFromWindow(window, MONITOR_DEFAULTTONULL) == monitor",
+                      "ScreenToClient(target.window, &position)", "PostMessageW(target.window,"):
+            self.assertIn(guard, window)
+        self.assertIn("if (!route.Current(*clicked)) return nullptr;", synthetic)
+        self.assertIn("GetAncestor(gui.hwndFocus, GA_ROOT) == clicked->root", synthetic)
+        self.assertIn("WindowRoute::OnMonitor(gui.hwndFocus, clicked->monitor)", synthetic)
         self.assertNotIn("DISPLAY1", display)
 
     def test_cursor_bounds_follow_display_topology_and_never_web_takeover(self):

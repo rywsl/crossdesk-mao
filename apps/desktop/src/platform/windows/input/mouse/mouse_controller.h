@@ -19,6 +19,7 @@
 
 #include "device_controller.h"
 #include "display_info.h"
+#include "independent_mouse.h"
 
 namespace crossdesk {
 
@@ -35,6 +36,7 @@ class PlatformMouseController final : public MouseController {
   int SendMouseCommandForDisplay(RemoteAction remote_action, int display_index,
                                  bool independent_pointer,
                                  uint64_t modifier_flags = 0) override;
+  void* IndependentKeyboardTarget(int display_index) override;
   bool SupportsNativeTouch() const override;
   bool InjectTouch(const std::vector<TouchContact>& frame, const DisplayInfo& display) override;
   void ClearTouchTapHistory() override;
@@ -68,7 +70,21 @@ class PlatformMouseController final : public MouseController {
                           TouchPhase phase, POINT virtual_origin);
   int SendSyntheticMouseCommand(const RemoteAction& remote_action,
                                 const DisplayInfo& display);
-  bool SendSyntheticMouseUp();
+  struct WindowTarget {
+    HWND window, root;
+    DWORD pid, thread;
+    ULONG_PTR window_class;
+    HMONITOR monitor;
+    RECT bounds;
+    std::string display_name;
+    bool operator==(const WindowTarget& other) const {
+      return window == other.window && root == other.root && pid == other.pid &&
+             thread == other.thread && window_class == other.window_class &&
+             monitor == other.monitor && display_name == other.display_name &&
+             EqualRect(&bounds, &other.bounds);
+    }
+  };
+  struct WindowRoute;
   bool UpdateCaptionDrag(POINT point, TouchPhase phase, POINT virtual_origin);
   bool ReleaseCaptionDrag();
   std::optional<FingerStroke> finger_;
@@ -78,10 +94,7 @@ class PlatformMouseController final : public MouseController {
   std::mutex display_info_mutex_;
   void* touch_device_ = nullptr;
   void* pen_device_ = nullptr;
-  void* synthetic_mouse_device_ = nullptr;
-  POINT synthetic_mouse_position_{};
-  bool synthetic_mouse_position_valid_ = false;
-  bool synthetic_mouse_contact_ = false;
+  IndependentMouse<WindowTarget, POINT> independent_mouse_;
   std::atomic<unsigned> pressed_buttons_{0};
 };
 }  // namespace crossdesk

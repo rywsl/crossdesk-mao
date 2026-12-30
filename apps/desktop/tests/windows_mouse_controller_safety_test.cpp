@@ -6,11 +6,76 @@
 #include <vector>
 
 #include "../../mao/physical_cursor_isolation.h"
+#include "../src/platform/windows/input/mouse/independent_mouse.h"
 
 namespace {
 using crossdesk::mao::CursorBounds;
 using crossdesk::mao::PhysicalCursorBounds;
 using crossdesk::mao::PhysicalCursorIsolation;
+using crossdesk::MouseMessage;
+
+struct FakeRoute {
+  struct Event { int target; MouseMessage message; int point; unsigned keys, button; int delta; };
+  std::vector<Event> events;
+  int hit = 0;
+  int stale = 0;
+  bool reject = false;
+  std::optional<int> Hit(int) const {
+    return hit ? std::optional<int>(hit) : std::nullopt;
+  }
+  bool Current(int target) const { return target && target != stale; }
+  bool Post(int target, MouseMessage message, int point, unsigned keys, unsigned button, int delta) {
+    if (reject || !Current(target)) return false;
+    events.push_back({target, message, point, keys, button, delta});
+    return true;
+  }
+};
+
+bool CheckIndependentMouse() {
+  crossdesk::IndependentMouse<int, int> pointer;
+  FakeRoute route;
+  for (int i = 0; i < 100; ++i)
+    if (!pointer.Dispatch(route, MouseMessage::move, i)) return false;
+  if (!route.events.empty() || pointer.position() != 99 || pointer.clicked() ||
+      pointer.Dispatch(route, MouseMessage::down, 99)) return false;
+  for (unsigned i = 0; i < 3; ++i) {
+    route.hit = 1;
+    if (!pointer.Dispatch(route, MouseMessage::move, 30) ||
+        !pointer.Dispatch(route, MouseMessage::down, 32, i) ||
+        pointer.clicked() != 1 || pointer.pressed() != (1u << i)) return false;
+    route.hit = 2;
+    if (!pointer.Dispatch(route, MouseMessage::move, 35) ||
+        route.events.back().target != 1 || route.events.back().keys != (1u << i) ||
+        !pointer.Dispatch(route, MouseMessage::up, 36, i) ||
+        route.events.back().target != 1 || route.events.back().keys ||
+        route.events.back().button != i || pointer.pressed()) return false;
+    if (!pointer.Dispatch(route, MouseMessage::move, 37) ||
+        route.events[route.events.size() - 2].message != MouseMessage::leave ||
+        route.events.back().target != 2 || pointer.clicked() != 1) return false;
+  }
+  for (auto wheel : {MouseMessage::horizontal, MouseMessage::vertical}) {
+    if (!pointer.Dispatch(route, wheel, 40, 0, -120) ||
+        route.events.back().message != wheel || route.events.back().delta != -120) return false;
+  }
+  if (!pointer.Dispatch(route, MouseMessage::down, 44)) return false;
+  route.stale = 2;
+  route.hit = 3;
+  const auto size = route.events.size();
+  if (pointer.Dispatch(route, MouseMessage::up, 46) || route.events.size() != size ||
+      pointer.clicked() || pointer.pressed()) return false;
+  if (!pointer.Dispatch(route, MouseMessage::down, 48)) return false;
+  route.reject = true;
+  if (pointer.Dispatch(route, MouseMessage::up, 50) ||
+      pointer.Dispatch(route, MouseMessage::move, 53) || !pointer.pressed()) return false;
+  route.reject = false;
+  if (!pointer.Dispatch(route, MouseMessage::move, 54) || pointer.pressed() ||
+      route.events[route.events.size() - 3].message != MouseMessage::up) return false;
+  if (!pointer.Dispatch(route, MouseMessage::down, 55, 1) ||
+      !pointer.Dispatch(route, MouseMessage::down, 56, 2) ||
+      pointer.Release(route, 7) != 7 || pointer.pressed() || pointer.clicked() ||
+      route.events.back().message != MouseMessage::leave) return false;
+  return true;
+}
 
 struct TestDisplay {
   std::string kind;
@@ -123,6 +188,10 @@ int main() {
 
   bool ok = CheckIsolation();
   if (!ok) std::cerr << "Physical cursor isolation lifecycle failed\n";
+  if (!CheckIndependentMouse()) {
+    std::cerr << "Independent mouse message routing failed\n";
+    ok = false;
+  }
   ok &= ExpectContains("mouse_controller.cpp", mouse_controller,
                        "INPUT ip = {0};");
   ok &= ExpectContains("mouse_controller.cpp", mouse_controller,
@@ -131,10 +200,15 @@ int main() {
                        "SendMouseCommandForDisplay");
   ok &= ExpectContains("mouse_controller.cpp", mouse_controller,
                        "SendSyntheticMouseCommand");
-  ok &= ExpectContains("mouse_controller.cpp", mouse_controller,
-                       "create_touch(PT_TOUCH, 1");
-  ok &= ExpectContains("mouse_controller.cpp", mouse_controller,
-                       "Independent virtual-display pointer injection failed");
+  const auto start = mouse_controller.find("struct PlatformMouseController::WindowRoute");
+  const auto end = mouse_controller.find("int PlatformMouseController::Destroy()", start);
+  const auto send = mouse_controller.find("int PlatformMouseController::SendSyntheticMouseCommand(");
+  if (start == std::string::npos || end == std::string::npos || send == std::string::npos) return 1;
+  const auto independent = mouse_controller.substr(start, end - start) + mouse_controller.substr(send);
+  ok &= ExpectContains("independent pointer", independent, "PostMessageW(target.window,");
+  for (const auto* forbidden : {"PT_TOUCH", "inject_touch", "SendInput", "SetCursorPos",
+                                 "SetCapture(", "SetForegroundWindow(", "ClipCursor("})
+    ok &= ExpectNotContains("independent pointer", independent, forbidden);
   ok &= ExpectContains("display_desktop.cpp", display_desktop,
                        "ClipCursor(");
   ok &= ExpectNotContains("display_desktop.cpp", display_desktop,
