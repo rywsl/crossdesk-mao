@@ -233,10 +233,30 @@ On Windows, controls with the double-click class style receive the matching
 double-click message within the system distance and time thresholds. For a
 taskbar left click, the DLL first looks for an actionable button at that
 point on the selected output. If found, it rechecks the shell window,
-monitor, bounds and automation runtime ID on release, then calls Invoke or
-Toggle once. Other hits use the normal message route. The DLL never retries
-a consumed gesture through a second route. Windows controls which monitor a
-new app opens on and may change the foreground app when a button runs.
+monitor, bounds, automation ID and runtime ID on release. On a virtual
+display, an application button can expose only a scroll pattern. The DLL
+resolves its Shell app ID through AppsFolder or verifies a running local
+executable in the same Windows logon. It requests one new instance with a
+monitor or position hint. Other actionable buttons use Invoke or Toggle.
+A failed virtual taskbar lookup cannot fall through to a second click.
+Windows decides whether to show Start. A single-instance app may activate
+a window it already owns.
+
+The virtual display controller snapshots existing top-level windows before
+a verified launch or context command. The capture loop checks for a single
+new, visible app window on consecutive polls. A returned process ID must
+also match the process creation time. Without a process ID, the controller
+checks the application identity or an app menu's source thread or direct
+child process. Explorer handles unrelated launches, so its children alone
+cannot establish ownership. Its Display and Personalize commands have a
+known Settings target. Unknown shell extensions keep their native placement.
+
+Placement skips existing windows, ambiguous matches and active drags.
+It prefers an unoccupied area of the virtual work area and never requests
+focus. A new click, control handoff, changed topology or timeout cancels
+the observation. A native app can show briefly at its own initial position
+or override placement. No global pointer action or display mode change is
+needed. The log records placement outcomes without app IDs or window titles.
 
 For a WinUI or classic popup, the DLL searches the raw accessibility tree
 of the popup under the virtual pointer. It can expand nested menu items
@@ -259,6 +279,20 @@ coordinates. Use `--probe-menu DISPLAYn x y` for a visible menu item and
 its keyboard destination. Both probes cancel before activation.
 The `windows_mouse_controller_safety_test` target covers spanning-window
 geometry, hover, click targeting, drag and stale-window rejection.
+
+On Windows, run `xmake run shell_launch_test` and `xmake run virtual_launch_test`
+for dispatch validation, process attribution, exclusion of existing windows
+and layout checks. Run `bun apps/mao/verify_windows_combo.ts <dll> <mcu-runtime.json>`
+to compare the linked provider order and all seven embedded resource hashes
+with their descriptors and the model receipt. These checks run before
+packaging and require no desktop. They do not exercise inference.
+
+For an interactive check, use a multi-instance test app with a stationary
+physical-display reference window. From MAO's virtual display, click its
+secondary taskbar button, then create a same-process window and a child
+process from its context menu. Confirm each new window is visible in the
+virtual work area and the original window retains its bounds. End control
+and confirm the same virtual display remains viewable.
 
 The Windows DLL advertises `displayEvents: true` in its bind reply. Clients
 must check the capability before allowing virtual-display input. The DLL

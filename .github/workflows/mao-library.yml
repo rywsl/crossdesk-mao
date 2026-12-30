@@ -169,6 +169,17 @@ jobs:
               ;;
           esac
 
+      - name: Verify Windows virtual display input and embedded MCU resources
+        if: matrix.platform == 'windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          for target in shell_launch_test virtual_launch_test taskbar_action_test windows_mouse_controller_safety_test; do
+            xmake build "$target"
+            xmake run "$target"
+          done
+          bun apps/mao/verify_windows_combo.ts build/windows/x64/release/mao-computer-use-runtime.dll build/mao/mcu-runtime.json
+
       - name: Package library, header, checksums and source archive
         id: package
         shell: bash
