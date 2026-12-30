@@ -209,7 +209,10 @@ struct Core {
       session_.Fence();
       desktop_->SetHumanControl(false);
       desktop_->SetCaptureFrameRate(kDesktopWatchFrameRate);
-      Release();
+      // Match the pipe Host pause semantics. Stop the capture backend so a
+      // newly authorized display surface can take the same DXGI output
+      // without competing with a warm read-only preview duplication.
+      desktop_->Pause();
       return Base(Json::object());
     }
     if (op == "heartbeat") {
