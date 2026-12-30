@@ -118,6 +118,18 @@ struct Core {
       return Base({{"released", true}});
     }
     session_.Check(request);
+    if (op == "pause") {
+      // A read-only VDD preview restores the empty selection but keeps its
+      // duplication warm. Release it before the selected surface takes over.
+      // Pausing a cold handle must not initialize a capture backend.
+      session_.Fence();
+      if (desktop_) {
+        desktop_->SetHumanControl(false);
+        desktop_->SetCaptureFrameRate(kDesktopWatchFrameRate);
+        desktop_->Pause();
+      }
+      return Base(Json::object());
+    }
     if (op == "list_displays" || op == "displays") {
       EnsureDesktop();
 #if defined(_WIN32)
@@ -206,16 +218,6 @@ struct Core {
       desktop_->SetCaptureFrameRate(session_.writer() == "human"
                                         ? kDesktopHumanFrameRate
                                         : kDesktopWatchFrameRate);
-      return Base(Json::object());
-    }
-    if (op == "pause") {
-      session_.Fence();
-      desktop_->SetHumanControl(false);
-      desktop_->SetCaptureFrameRate(kDesktopWatchFrameRate);
-      // Match the pipe Host pause semantics. Stop the capture backend so a
-      // newly authorized display surface can take the same DXGI output
-      // without competing with a warm read-only preview duplication.
-      desktop_->Pause();
       return Base(Json::object());
     }
     if (op == "heartbeat") {

@@ -179,6 +179,13 @@ Only use this build as a child of a trusted, user-authorized parent. It trusts t
 
 Exchange one JSON object per line. Bind once with protocol `mao.crossdesk.local/1`, an opaque session identifier, a target reference, and allowed writer roles. The Windows release host rejects caller-supplied window identity and returns `mode: "display_inventory"`, `targetScope: "display"`, `windowTargets: false`, an opaque `displayRevision`, and a bounded display list. Each entry contains only its opaque `key`, label, physical or virtual kind, primary marker, and geometry. `list_displays` returns the same inventory and revision. `create_virtual_display` accepts bounded `width` and `height` values on Windows, creates a session-owned CrossDesk virtual display, and returns the refreshed inventory. `destroy_virtual_display` accepts a matching virtual display key and revision, releases the VDD owned by this Host session, and returns the refreshed inventory. Physical displays cannot be destroyed through this operation. `preview_display` accepts a display key and matching revision, returns read-only BGRX32 pixels with `mode: "display_preview"` and `readonly: true`, and never grants an input writer. MAO Web polls this preview about every 500 ms for a dynamic read-only view. `select_display` or `attach_display` accepts the same key and revision, then returns `mode: "watch"` for the selected display. The parent never supplies or receives an HWND, PID, process title, or window inventory. Stopping and resuming desktop control are handled by the MAO Web page. The legacy window fixture source is test-only and is never packaged for distribution. Each subsequent request carries session, target and epoch. Capture returns display pixels in top-down BGRX32 and a frame number. A preview is not an authorization to send input.
 
+The shared library accepts `pause` on the inventory handle after a read-only preview,
+even when no display is selected. This releases the warm capture backend before
+another handle attaches to the output. The caller must use the returned epoch
+for subsequent requests. Capture and input still require a selected display.
+On an interactive Windows runner, run `mao-crossdesk-library-smoke.exe --inventory`
+to check this handoff gate without creating a display or sending input.
+
 The bind object may include an optional `applications` object for the host-side
 application MCP broker. Each key is a registered application identifier and
 each value contains `revision`, `generation` and a bounded `tools` array. A
