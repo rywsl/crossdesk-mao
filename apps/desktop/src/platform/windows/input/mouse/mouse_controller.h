@@ -11,6 +11,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <vector>
@@ -86,6 +87,8 @@ class PlatformMouseController final : public MouseController {
     }
   };
   struct WindowRoute;
+  struct ClickState;
+  std::unique_ptr<ClickState> clicks_;
   bool UpdateCaptionDrag(POINT point, TouchPhase phase, POINT virtual_origin);
   bool ReleaseCaptionDrag();
   std::optional<FingerStroke> finger_;

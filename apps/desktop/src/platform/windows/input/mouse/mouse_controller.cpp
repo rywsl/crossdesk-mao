@@ -18,6 +18,7 @@
 #include "windows_input_marker.h"
 #include "windows_thread_dpi.h"
 #include "screen_capturer/display_label.h"
+#include "taskbar_action.h"
 
 namespace crossdesk {
 
@@ -332,7 +333,23 @@ bool PlatformMouseController::InjectTouch(const std::vector<TouchContact>& frame
   return !count || InjectPointers(handle, pointers, count, virtual_origin);
 }
 
-PlatformMouseController::PlatformMouseController() {}
+struct PlatformMouseController::ClickState {
+  TaskbarAction taskbar;
+  bool taskbar_down = false;
+  bool rejected = false;
+  std::optional<WindowTarget> last;
+  Clock::time_point when{};
+  unsigned button = 0;
+
+  void Cancel() {
+    taskbar.Cancel();
+    taskbar_down = false;
+    rejected = false;
+    last.reset();
+  }
+};
+
+PlatformMouseController::PlatformMouseController() : clicks_(std::make_unique<ClickState>()) {}
 
 PlatformMouseController::~PlatformMouseController() { Destroy(); }
 
@@ -366,6 +383,7 @@ void PlatformMouseController::UpdateDisplayInfoList(
 // original HWND, thread, class, root and output before posting a drag or up.
 struct PlatformMouseController::WindowRoute {
   const DisplayInfo* display = nullptr;
+  ClickState* clicks = nullptr;
 
   static bool OnMonitor(HWND window, HMONITOR monitor) {
     return window && IsWindowVisible(window) && IsWindowEnabled(window) &&
@@ -419,10 +437,35 @@ struct PlatformMouseController::WindowRoute {
   bool Post(const WindowTarget& target, MouseMessage action, POINT position,
             unsigned pressed, unsigned button, int delta) const {
     if (!Current(target) || !PtInRect(&target.bounds, position)) return false;
+    // The Windows 11 taskbar can expose an actionable XAML button under a
+    // non-interactive native pane. Consume a paired gesture exactly once.
+    if (clicks && clicks->taskbar_down) {
+      if (action == MouseMessage::up && button == 0) {
+        clicks->taskbar_down = false;
+        if (!display) clicks->taskbar.Cancel();
+        else clicks->rejected = !clicks->taskbar.Finish(target.root, target.bounds, position);
+        // The up is consumed even if a control disappeared. Retrying it
+        // through the normal pending-up path would deliver a second action.
+        return true;
+      }
+      if (action == MouseMessage::move) {
+        if (std::abs(target.hit.x - position.x) > 4 || std::abs(target.hit.y - position.y) > 4)
+          clicks->taskbar.Cancel();
+        return true;
+      }
+    }
+    if (clicks && display && action == MouseMessage::down && button == 0 &&
+        pressed == 1 && TaskbarAction::IsTaskbar(target.root) &&
+        clicks->taskbar.Begin(target.root, target.bounds, position)) {
+      clicks->taskbar_down = true;
+      clicks->last.reset();
+      return true;
+    }
     if (action == MouseMessage::leave)
       return PostMessageW(target.window, WM_MOUSELEAVE, 0, 0) != FALSE;
     static constexpr UINT down[] = {WM_LBUTTONDOWN, WM_RBUTTONDOWN, WM_MBUTTONDOWN};
     static constexpr UINT up[] = {WM_LBUTTONUP, WM_RBUTTONUP, WM_MBUTTONUP};
+    static constexpr UINT twice[] = {WM_LBUTTONDBLCLK, WM_RBUTTONDBLCLK, WM_MBUTTONDBLCLK};
     const auto keys = ((pressed & 1) ? MK_LBUTTON : 0) |
                       ((pressed & 2) ? MK_RBUTTON : 0) |
                       ((pressed & 4) ? MK_MBUTTON : 0);
@@ -437,13 +480,30 @@ struct PlatformMouseController::WindowRoute {
         RECT client{};
         if (!GetClientRect(target.window, &client) || !PtInRect(&client, position)) return false;
         message = down[button];
+        if (clicks && (GetClassLongPtrW(target.window, GCL_STYLE) & CS_DBLCLKS)) {
+          const auto now = Clock::now();
+          if (clicks->last && *clicks->last == target && clicks->button == button &&
+              now - clicks->when <= std::chrono::milliseconds(GetDoubleClickTime()) &&
+              std::abs(clicks->last->hit.x - target.hit.x) <= GetSystemMetrics(SM_CXDOUBLECLK) / 2 &&
+              std::abs(clicks->last->hit.y - target.hit.y) <= GetSystemMetrics(SM_CYDOUBLECLK) / 2) {
+            message = twice[button];
+            clicks->last.reset();
+          } else {
+            clicks->last = target;
+            clicks->button = button;
+            clicks->when = now;
+          }
+        }
       } else if (action == MouseMessage::up) {
         message = up[button];
       }
     }
     if (position.x != static_cast<SHORT>(position.x) ||
         position.y != static_cast<SHORT>(position.y)) return false;
-    return PostMessageW(target.window, message, state, MAKELPARAM(position.x, position.y)) != FALSE;
+    if (PostMessageW(target.window, message, state, MAKELPARAM(position.x, position.y))) return true;
+    if (action != MouseMessage::move)
+      LOG_WARN("Display window rejected a pointer message: error={}", GetLastError());
+    return false;
   }
 };
 
@@ -461,8 +521,9 @@ unsigned PlatformMouseController::ReleasePressedButtons(unsigned mask) {
   mask &= kAllMouseButtons;
   if (independent_mouse_.position() || independent_mouse_.pressed()) {
     ScopedWindowsPhysicalCoordinates coordinates;
-    WindowRoute route;
+    WindowRoute route{nullptr, clicks_.get()};
     mask = independent_mouse_.Release(route, mask);
+    if (!independent_mouse_.pressed()) clicks_->Cancel();
   }
   const unsigned pressed = pressed_buttons_.load() & mask;
   if (!pressed) return mask;
@@ -510,8 +571,9 @@ int PlatformMouseController::SendMouseCommandForDisplay(RemoteAction remote_acti
     return SendSyntheticMouseCommand(remote_action, display);
   if (const auto held = independent_mouse_.pressed()) {
     ScopedWindowsPhysicalCoordinates coordinates;
-    WindowRoute route;
+    WindowRoute route{nullptr, clicks_.get()};
     if (independent_mouse_.Release(route, held) != held) return -1;
+    clicks_->Cancel();
   }
 
   last_tap_.reset();
@@ -616,7 +678,8 @@ int PlatformMouseController::SendSyntheticMouseCommand(
     position.y = std::lround(std::clamp<double>(position.y + mouse.dy, display.top, display.bottom - 1));
   }
   ScopedWindowsPhysicalCoordinates coordinates;
-  WindowRoute route{&display};
+  WindowRoute route{&display, clicks_.get()};
+  clicks_->rejected = false;
   const int button = MouseButtonIndex(mouse.flag);
   bool sent = false;
   if (mouse.flag == MouseFlag::move) {
@@ -630,7 +693,10 @@ int PlatformMouseController::SendSyntheticMouseCommand(
     sent = independent_mouse_.Dispatch(route, mouse.flag == MouseFlag::wheel_horizontal
         ? MouseMessage::horizontal : MouseMessage::vertical, position, 0, delta);
   }
-  return sent ? 0 : -2;
+  if (!sent && !independent_mouse_.pressed()) clicks_->Cancel();
+  if ((!sent || clicks_->rejected) && mouse.flag != MouseFlag::move)
+    LOG_WARN("Independent pointer target unavailable: taskbar={}, button={}", clicks_->rejected, button);
+  return sent && !clicks_->rejected ? 0 : -2;
 }
 
 void* PlatformMouseController::IndependentKeyboardTarget(int display_index) {

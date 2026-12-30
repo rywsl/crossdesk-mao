@@ -229,6 +229,22 @@ Missing or stale targets and rejected messages do not fall back to global
 input. Applications that require foreground activation, raw input, or native
 non-client gestures may not respond to window messages.
 
+On Windows, controls with the double-click class style receive the matching
+double-click message within the system distance and time thresholds. For a
+taskbar left click, the DLL first looks for an actionable button at that
+point on the selected output. If found, it rechecks the shell window,
+monitor, bounds and automation runtime ID on release, then calls Invoke or
+Toggle once. Other hits use the normal message route. The DLL never retries
+a consumed gesture through a second route. Windows controls which monitor a
+new app opens on and may change the foreground app when a button runs.
+
+Run `xmake run taskbar_action_test` for simulated button routing. To verify
+discovery on a live virtual output, pass `--probe DISPLAYn x y` to the built
+test binary with the actual device label and a button's physical screen
+coordinates. The probe cancels before activation. It checks only hit testing.
+The `windows_mouse_controller_safety_test` target covers spanning-window
+geometry, hover, click targeting, drag and stale-window rejection.
+
 The Windows DLL advertises `displayEvents: true` in its bind reply. Clients
 must check the capability before allowing virtual-display input. The DLL
 posts `WM_KEYDOWN`, `WM_KEYUP` and committed UTF-16 `WM_CHAR` messages

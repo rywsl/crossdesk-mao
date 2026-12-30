@@ -265,6 +265,14 @@ function setup_targets()
         add_files("apps/desktop/tests/windows_mouse_controller_safety_test.cpp")
 
     if is_os("windows") then
+        target("taskbar_action_test")
+            set_kind("binary")
+            set_default(false)
+            set_languages("c++20")
+            add_files("apps/desktop/tests/taskbar_action_test.cpp")
+            add_deps("windows_virtual_display")
+            add_syslinks("ole32", "oleaut32", "user32")
+
         target("windows_module_relative_path_test")
             set_kind("binary")
             set_default(false)
