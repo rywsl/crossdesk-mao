@@ -200,6 +200,12 @@ for subsequent requests. Capture and input still require a selected display.
 On an interactive Windows runner, run `mao-crossdesk-library-smoke.exe --inventory`
 to check this handoff gate without creating a display or sending input.
 
+On Windows, a DXGI pause waits up to 200 ms for background cleanup before
+allowing a fallback backend to start. A new DXGI backend cannot start until the old
+duplication retires. Final destruction joins the cleanup worker before the
+parent may unload the library. Run `xmake run dxgi_retirement_test` to exercise
+the slow-stop and fallback paths with a mock backend and no display access.
+
 On Windows, the inventory handle and its display surfaces share one physical
 cursor boundary while virtual outputs are present. The physical cursor can
 leave the Web projection during takeover. Web input uses a synthetic pointer

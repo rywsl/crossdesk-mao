@@ -26,6 +26,7 @@
 #include "screen_capturer.h"
 #include "capture_dib.h"
 #include "capture_backend_policy.h"
+#include "dxgi_retirement.h"
 #include "privacy_controller.h"
 // Relative: platform include directories stay private to the capture target.
 #include "../privacy/privacy_display_off.h"
@@ -102,7 +103,7 @@ class ScreenCapturerWin : public ScreenCapturer {
     std::atomic<bool> committed{false};
   };
   std::shared_ptr<BackendDelivery> dxgi_delivery_;
-  std::future<std::unique_ptr<ScreenCapturer>> retiring_dxgi_;
+  DxgiRetirement<ScreenCapturer> retiring_dxgi_;
   void RetireDxgi(std::unique_ptr<ScreenCapturer> backend, bool keep_stopped);
   // Serializes backend replacement (secure-desktop recovery runs on the
   // management thread) against the public entry points that dereference it.

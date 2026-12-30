@@ -238,6 +238,11 @@ function setup_targets()
         set_default(false)
         add_files("apps/desktop/tests/video_callback_lifetime_test.cpp")
 
+    target("dxgi_retirement_test")
+        set_kind("binary")
+        set_default(false)
+        add_files("apps/desktop/tests/dxgi_retirement_test.cpp")
+
     target("windows_manifest_resource_test")
         set_kind("binary")
         set_default(false)

@@ -721,6 +721,10 @@ int ScreenCapturerWin::Init(const int fps, cb_desktop_data cb) {
 
 int ScreenCapturerWin::Destroy() {
   Stop();
+  // Stop can leave a slow driver or an earlier fallback retiring in the
+  // background. The DLL may be unloaded immediately after final destruction.
+  // No backend, delivery or alias lock is held while waiting for thread exit.
+  retiring_dxgi_.Drain();
   if (unattended_host_) ReleaseVirtualDisplay();
   paused_.store(false, std::memory_order_relaxed);
   if (impl_) {
@@ -873,11 +877,8 @@ bool ScreenCapturerWin::PrepareBackend(std::unique_ptr<ScreenCapturer> candidate
   const bool dxgi_candidate = dynamic_cast<ScreenCapturerDxgi*>(candidate.get()) != nullptr;
   // Never accumulate stalled workers or open a second duplication on the
   // same output while the previous driver call is still in flight.
-  if (dxgi_candidate && retiring_dxgi_.valid()) {
-    if (retiring_dxgi_.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
-      return false;
-    (void)retiring_dxgi_.get();
-  }
+  if (dxgi_candidate && !retiring_dxgi_.TryCollect(std::chrono::milliseconds(0)))
+    return false;
   // A Web viewer can join a native viewer on a static desktop. Older WGC
   // plugins only refresh on pointer motion when they burn it into the frame.
   if (auto* wgc = dynamic_cast<WgcPluginCapturer*>(candidate.get());
@@ -1172,16 +1173,13 @@ void ScreenCapturerWin::RetireDxgi(std::unique_ptr<ScreenCapturer> backend,
                                     bool keep_stopped) {
   // The callback has been revoked under its own gate. Keep the live FPS
   // storage alive until Stop joins the worker, even across disconnect.
-  // Unlike an async future, dropping this completion handle never joins.
-  std::packaged_task<std::unique_ptr<ScreenCapturer>()> task(
+  retiring_dxgi_.Start(
       [old = std::move(backend), rate = capture_frame_rate_, keep_stopped]() mutable {
         ScopedWinRtApartment apartment;
         old->Stop();
         if (!keep_stopped) old.reset();
         return std::move(old);
       });
-  retiring_dxgi_ = task.get_future();
-  std::thread(std::move(task)).detach();
 }
 
 int ScreenCapturerWin::FinishStop() {
@@ -1198,13 +1196,19 @@ int ScreenCapturerWin::FinishStop() {
       std::lock_guard gate(delivery->mutex);
       delivery->committed = false;
     }
-    std::lock_guard lock(impl_mutex_);
-    RetireDxgi(std::move(impl_), true);
+    std::unique_ptr<ScreenCapturer> backend;
+    {
+      std::lock_guard lock(impl_mutex_);
+      backend = std::move(impl_);
+    }
+    RetireDxgi(std::move(backend), true);
     // Keep the usual idle display selection if shutdown completes promptly.
-    if (retiring_dxgi_.wait_for(std::chrono::milliseconds(200)) == std::future_status::ready)
-      impl_ = retiring_dxgi_.get();
-    else
+    if (retiring_dxgi_.TryCollect(std::chrono::milliseconds(200), &backend)) {
+      std::lock_guard lock(impl_mutex_);
+      impl_ = std::move(backend);
+    } else {
       LOG_WARN("DXGI: cleanup still in progress at disconnect");
+    }
   } else {
     std::lock_guard lock(impl_mutex_);
     if (impl_) ret = impl_->Stop();
