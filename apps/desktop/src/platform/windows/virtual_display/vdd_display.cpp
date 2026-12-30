@@ -585,7 +585,10 @@ bool TryActivateIndependentVddPath(const std::wstring& instance,
   const bool have_physical_snapshot = !physical_topology.empty();
   std::vector<DISPLAYCONFIG_PATH_INFO> paths;
   std::vector<DISPLAYCONFIG_MODE_INFO> modes;
-  if (!ReadWindowsDisplayConfig(QDC_ONLY_ACTIVE_PATHS | QDC_VIRTUAL_MODE_AWARE,
+  // A display hotplug can leave the managed VDD target available but inactive
+  // for a short interval. Query every CCD path so the inactive VDD path can be
+  // promoted back to the active desktop instead of being treated as removed.
+  if (!ReadWindowsDisplayConfig(QDC_ALL_PATHS | QDC_VIRTUAL_MODE_AWARE,
                                 paths, modes)) {
     SetError(error, "vdd_topology_query_failed");
     return false;
@@ -980,10 +983,13 @@ bool ApplyVddDisplayMode(VirtualDisplayMode requested, std::string* error) {
   return ApplyVddMode(device, chosen, VddTargetFrameRate(), false, error);
 }
 
-bool ReassertHeadlessDisplayTopology(std::string* error) {
+bool ReassertHeadlessDisplayTopology(const std::wstring& instance,
+                                     std::string* error) {
   std::lock_guard lock(windows_display_mode_mutex);
-  const auto device = FindVddDisplayDeviceName();
-  const auto instance = IndependentVddInstance(device, nullptr);
+  if (instance.empty()) {
+    SetError(error, "vdd_monitor_not_attached");
+    return false;
+  }
   if (_wcsicmp(instance.c_str(), kVddHeadlessInstance) != 0) {
     SetError(error, "vdd_monitor_not_attached");
     return false;
@@ -1012,6 +1018,12 @@ bool ReassertHeadlessDisplayTopology(std::string* error) {
     return false;
   }
   return TryActivateIndependentVddPath(instance, physical_topology, size, error);
+}
+
+bool ReassertHeadlessDisplayTopology(std::string* error) {
+  const auto device = FindVddDisplayDeviceName();
+  const auto instance = IndependentVddInstance(device, nullptr);
+  return ReassertHeadlessDisplayTopology(instance, error);
 }
 
 namespace {
@@ -1273,7 +1285,7 @@ bool VddDisplay::ReassertTopology(std::string* error) {
     SetError(error, "vdd_monitor_not_attached");
     return false;
   }
-  return ReassertHeadlessDisplayTopology(error);
+  return ReassertHeadlessDisplayTopology(instance_, error);
 }
 
 }  // namespace crossdesk

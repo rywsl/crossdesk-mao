@@ -36,7 +36,15 @@ class DisplayTopologyRefreshTest(unittest.TestCase):
         display = (ROOT / "apps/mao/display_desktop.cpp").read_text(encoding="utf8")
         key = display[display.index("std::string WindowsDesktop::DisplayKey") : display.index("std::string WindowsDesktop::Base64")]
         self.assertIn('value << "session\\n" << session_key << \'\\n\' << display.name;', key)
+        self.assertIn("ManagedVddKey(device)", key)
+        self.assertIn('value << "managed\\n" << managed_key;', key)
         self.assertNotIn('<< index;', key)
+
+    def test_virtual_display_key_does_not_depend_on_recycled_display_number(self):
+        display = (ROOT / "apps/mao/display_desktop.cpp").read_text(encoding="utf8")
+        key = display[display.index("std::string WindowsDesktop::DisplayKey") : display.index("std::string WindowsDesktop::Base64")]
+        self.assertIn("managed_key", key)
+        self.assertIn("CrossDeskVDD", (ROOT / "apps/desktop/src/platform/windows/virtual_display/virtual_display_policy.h").read_text(encoding="utf8"))
 
     def test_windows_backend_refresh_restarts_and_republishes_all_displays(self):
         backend = (
@@ -88,6 +96,17 @@ class DisplayTopologyRefreshTest(unittest.TestCase):
         self.assertIn("targetVideoSignalInfo.vSyncFreq", activate)
         self.assertIn("found->second.refresh_rate", activate)
 
+    def test_vdd_reassert_can_reactivate_an_inactive_target_after_hotplug(self):
+        display = (ROOT / "apps/desktop/src/platform/windows/virtual_display/vdd_display.cpp").read_text(
+            encoding="utf8"
+        )
+        activate = display[display.index("bool TryActivateIndependentVddPath") : display.index(
+            "bool ActivateIndependentVddPath"
+        )]
+        self.assertIn("QDC_ALL_PATHS | QDC_VIRTUAL_MODE_AWARE", activate)
+        self.assertIn("bool ReassertHeadlessDisplayTopology(const std::wstring& instance", display)
+        self.assertIn("ReassertHeadlessDisplayTopology(instance_, error)", display)
+
     def test_virtual_displays_are_classified_and_preview_waits_for_matching_frame(self):
         display = (ROOT / "apps/mao/display_desktop.cpp").read_text(encoding="utf8")
         self.assertIn("IsVddDisplayDevice", display)
@@ -131,6 +150,16 @@ class DisplayTopologyRefreshTest(unittest.TestCase):
             rebuild.index("mouse_->UpdateDisplayInfoList(native_displays_)"),
             rebuild.index("displays_.clear()"),
         )
+
+    def test_mao_fences_inventory_while_a_session_vdd_is_inactive(self):
+        display = (ROOT / "apps/mao/display_desktop.cpp").read_text(encoding="utf8")
+        rebuild = display[display.index("void WindowsDesktop::RebuildDisplays") :]
+        self.assertIn("const bool preserve_virtual", rebuild)
+        self.assertIn("virtual_display_.ReassertTopology(&error)", rebuild)
+        self.assertIn("capturer_->RefreshDisplayTopology()", rebuild)
+        self.assertIn("retaining the previous display inventory", rebuild)
+        self.assertLess(rebuild.index("virtual_display_.ReassertTopology(&error)"),
+                        rebuild.index("native_displays_ = capturer_->GetDisplayInfoList();"))
 
     def test_mao_input_uses_independent_pointer_without_clipping_physical_cursor(self):
         display = (ROOT / "apps/mao/display_desktop.cpp").read_text(encoding="utf8")

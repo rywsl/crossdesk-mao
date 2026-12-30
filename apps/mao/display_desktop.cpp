@@ -97,11 +97,32 @@ std::string WindowsDesktop::DisplayKey(const DisplayInfo& display, std::size_t i
   const bool virtual_display = IsVirtualDisplay(display);
   std::ostringstream value;
   if (virtual_display || display.name.empty()) {
-    // Virtual outputs often have no durable device identity. Scope the key to
-    // this host session and the backend display name so separate Host
-    // instances agree on the same opaque key even when enumeration order
-    // differs. Duplicate names are disambiguated in RebuildDisplays below.
-    value << "session\n" << session_key << '\n' << display.name;
+    // Prefer the managed VDD target identity over DISPLAYn. Windows can
+    // recycle GDI display numbers after a physical hotplug while the VDD PnP
+    // target remains the same. Hashing the recycled name would make MAO
+    // retire and recreate the virtual surface during that transition.
+    std::string managed_key;
+    if (virtual_display && !display.name.empty()) {
+      std::wstring device;
+      const int size = MultiByteToWideChar(CP_UTF8, 0, display.name.data(),
+                                           static_cast<int>(display.name.size()),
+                                           nullptr, 0);
+      if (size > 0) {
+        device.resize(static_cast<std::size_t>(size));
+        MultiByteToWideChar(CP_UTF8, 0, display.name.data(),
+                            static_cast<int>(display.name.size()), device.data(), size);
+        if (device.rfind(L"\\\\.\\", 0) != 0) device = L"\\\\.\\" + device;
+        managed_key = ::crossdesk::ManagedVddKey(device);
+      }
+    }
+    if (!managed_key.empty()) {
+      value << "managed\n" << managed_key;
+    } else {
+      // Virtual outputs without a managed target identity remain scoped to
+      // this host session and backend name. Duplicate names are disambiguated
+      // in RebuildDisplays below.
+      value << "session\n" << session_key << '\n' << display.name;
+    }
   } else {
     // The backend's device name is the only stable identity available through
     // DisplayInfo. Geometry, primary state and enumeration order are topology
@@ -196,6 +217,41 @@ void WindowsDesktop::SetHumanControl(bool) {
 }
 
 void WindowsDesktop::RebuildDisplays() {
+  // A physical hotplug can leave the session-owned VDD target inactive while
+  // its PnP node is still present. Do not publish a transient laptop-only
+  // inventory. Reassert the inactive target and refresh the capture backend
+  // before allowing MAO to reconcile display surfaces.
+  const bool preserve_virtual = virtual_display_.active() &&
+      std::any_of(displays_.begin(), displays_.end(), [](const auto& item) {
+        return item.kind == "virtual";
+      });
+  if (preserve_virtual) {
+    for (int attempt = 0; attempt < 5; ++attempt) {
+      const auto current = capturer_->GetDisplayInfoList();
+      const bool has_virtual = std::any_of(current.begin(), current.end(),
+                                           [](const auto& item) { return IsVirtualDisplay(item); });
+      if (has_virtual) break;
+      std::string error;
+      if (virtual_display_.ReassertTopology(&error)) {
+        const bool refreshed = running_
+            ? capturer_->RefreshDisplayTopology() == 0
+            : capturer_->RefreshIdleDisplays([](std::size_t) { return true; });
+        LOG_INFO("MAO VDD: reasserted topology after display change, backend_refreshed={}, attempt={}",
+                 refreshed, attempt + 1);
+      } else {
+        LOG_WARN("MAO VDD: topology reassert attempt {} deferred: {}", attempt + 1,
+                 error.empty() ? "unknown_error" : error);
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+    const auto settled = capturer_->GetDisplayInfoList();
+    const bool has_virtual = std::any_of(settled.begin(), settled.end(),
+                                         [](const auto& item) { return IsVirtualDisplay(item); });
+    if (!has_virtual) {
+      LOG_WARN("MAO VDD: retaining the previous display inventory while the virtual target settles");
+      return;
+    }
+  }
   native_displays_ = capturer_->GetDisplayInfoList();
   // The capture backend can republish its display list after a topology
   // change. Keep mouse coordinate geometry in the same index order as the

@@ -78,6 +78,10 @@ bool ResizeFollowDisplay(VirtualDisplayMode requested);
 // Reapply the current physical active paths while keeping the managed headless
 // output independent after a physical monitor hotplug.
 bool ReassertHeadlessDisplayTopology(std::string* error = nullptr);
+// Reassert a session-owned headless target by its PnP instance even while
+// Windows has temporarily marked its CCD path inactive during hotplug.
+bool ReassertHeadlessDisplayTopology(const std::wstring& instance,
+                                     std::string* error = nullptr);
 
 // Windows remembers scaling per output. Only override a single managed
 // target and restore its scale before releasing the device.
