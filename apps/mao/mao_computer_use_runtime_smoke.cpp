@@ -1,11 +1,71 @@
 #include "mao_computer_use_runtime.h"
 #include "capture_buffer.h"
+#ifdef _WIN32
+#include "virtual_keyboard.h"
+#endif
 
 #include <algorithm>
 #include <array>
 #include <cstring>
 
 namespace {
+#ifdef _WIN32
+bool CheckVirtualKeyboard() {
+  using crossdesk::mao::VirtualKeyboard;
+  using Result = VirtualKeyboard::Result;
+  VirtualKeyboard keyboard;
+  HWND current = nullptr;
+  HWND first = reinterpret_cast<HWND>(1);
+  HWND second = reinterpret_cast<HWND>(2);
+  auto resolve = [&] { return current; };
+  struct Message { HWND target; UINT type; WPARAM code; LPARAM flags; };
+  std::vector<Message> sent;
+  auto post = [&](HWND target, UINT type, WPARAM code, LPARAM flags) {
+    sent.push_back({target, type, code, flags});
+    return true;
+  };
+  auto arrow = [&](bool down) {
+    return keyboard.Key(VK_RIGHT, down, down ? 0x4d : 0, down, resolve, post);
+  };
+  // No click, no destination, even for a well-formed key or paste.
+  if (arrow(true) != Result::unavailable ||
+      keyboard.Text("abc", resolve, post) != Result::unavailable || !sent.empty()) return false;
+  current = first;
+  if (arrow(false) != Result::unavailable ||
+      keyboard.Key(VK_LWIN, true, 0, false, resolve, post) != Result::unavailable ||
+      keyboard.Text("\xff", resolve, post) != Result::unavailable || !sent.empty()) return false;
+  if (arrow(true) != Result::sent || arrow(true) != Result::sent ||
+      arrow(false) != Result::sent || sent.size() != 3 ||
+      sent[0].target != first || sent[0].type != WM_KEYDOWN ||
+      sent[0].code != VK_RIGHT || sent[0].flags != 0x014d0001 ||
+      sent[1].flags != 0x414d0001 || sent[2].type != WM_KEYUP ||
+      static_cast<DWORD>(sent[2].flags) != 0xc14d0001u) return false;
+  sent.clear();
+  if (keyboard.Text("\xe4\xb8\xad\xf0\x9f\x98\x80", resolve, post) != Result::sent ||
+      sent.size() != 3 || sent[0].type != WM_CHAR || sent[0].code != 0x4e2d ||
+      sent[1].code != 0xd83d || sent[2].code != 0xde00) return false;
+  auto denied = [](HWND, UINT, WPARAM, LPARAM) { return false; };
+  if (keyboard.Key(VK_RETURN, true, 0, false, resolve, denied) != Result::unavailable ||
+      !keyboard.Release(resolve, post) || sent.size() != 3) return false;
+  // A target changing midway through text is an uncertain effect. Never
+  // deliver the suffix or any held key to the replacement.
+  auto interrupted = [&](HWND target, UINT type, WPARAM code, LPARAM flags) {
+    current = second;
+    return post(target, type, code, flags);
+  };
+  if (keyboard.Text("abc", resolve, interrupted) != Result::partial ||
+      sent.size() != 4 || sent.back().target != first) return false;
+  if (arrow(true) != Result::sent) return false;
+  current = first;
+  if (arrow(false) != Result::unavailable || sent.size() != 5) return false;
+  if (keyboard.Key(VK_CONTROL, true, 0, false, resolve, post) != Result::sent ||
+      !keyboard.Release(resolve, post) || !keyboard.Release(resolve, post) ||
+      sent.size() != 7 || sent.back().type != WM_KEYUP ||
+      sent.back().target != first || sent.back().code != VK_CONTROL) return false;
+  return true;
+}
+#endif
+
 bool CheckProjection() {
   using crossdesk::mao::CaptureBuffer;
   // Synthetic input, no screen capture or desktop permissions needed.
@@ -47,6 +107,9 @@ bool CheckProjection() {
 
 int main(int argc, char** argv) {
   if (!CheckProjection()) return 2;
+#ifdef _WIN32
+  if (!CheckVirtualKeyboard()) return 4;
+#endif
   const char* bind = R"({"protocol":"mao.crossdesk.local/1","session":"smoke-session-0123456789abcd","target":"display-capability","targetScope":"display"})";
   auto handle = mao_computer_use_runtime_create(bind);
   if (!handle) return 1;
@@ -80,6 +143,9 @@ int main(int argc, char** argv) {
                     "binding_changed") &&
       check_capture(R"({"op":"capture","session":"smoke-session-0123456789abcd","target":"display-capability","epoch":2,"width":2,"height":2})",
                     "stale_epoch") &&
+#ifdef _WIN32
+      (!inventory || check(R"({"op":"bind"})", "\"displayEvents\":true")) &&
+#endif
       (!inventory || check(R"({"op":"bind"})", "\"captureBgrx32\":true")) &&
       (!inventory || check_capture(R"({"op":"capture","session":"smoke-session-0123456789abcd","target":"display-capability","epoch":1,"width":2,"height":2})",
                                    "display_selection_required")) &&

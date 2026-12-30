@@ -276,6 +276,7 @@ void WindowsDesktop::RefreshDisplays() {
       }
     }
   }
+  if (next_index != previous_index) ReleaseVirtualKeys();
   if (next_index != previous_index && mouse_ &&
       mouse_->ReleasePressedButtons() != kAllMouseButtons)
     LOG_WARN("MAO: failed to release pointer buttons during display topology refresh");
@@ -302,6 +303,7 @@ bool WindowsDesktop::Select(const std::string& key) {
                                   [&](const auto& item) { return item.key == key; });
   if (found == displays_.end()) throw std::runtime_error("DISPLAY_NOT_FOUND");
   const auto index = static_cast<int>(std::distance(displays_.begin(), found));
+  if (display_index_ != index) ReleaseVirtualKeys();
   if (display_index_ != index && mouse_ &&
       mouse_->ReleasePressedButtons() != kAllMouseButtons)
     throw std::runtime_error("UI_AUTOMATION_UNAVAILABLE");
@@ -324,6 +326,7 @@ bool WindowsDesktop::Select(const std::string& key) {
 }
 
 void WindowsDesktop::RestoreDisplay(int index) {
+  if (display_index_ != index) ReleaseVirtualKeys();
   if (display_index_ != index && mouse_ &&
       mouse_->ReleasePressedButtons() != kAllMouseButtons)
     throw std::runtime_error("UI_AUTOMATION_UNAVAILABLE");
@@ -662,12 +665,30 @@ bool WindowsDesktop::Input(const RemoteAction& action) {
   if (action.type == ControlType::mouse) {
     if (display_index_ < 0 || static_cast<std::size_t>(display_index_) >= native_displays_.size())
       return false;
-    return mouse_->SendMouseCommandForDisplay(
-               action, display_index_, true) == 0;
+    if (MouseButtonIndex(action.m.flag) >= 0 && !IsMouseButtonUp(action.m.flag))
+      ReleaseVirtualKeys();
+    const auto result = mouse_->SendMouseCommandForDisplay(action, display_index_, true);
+    Require(result != -2, "input_target_unavailable");
+    return result == 0;
+  }
+  if (static_cast<std::size_t>(display_index_) >= displays_.size()) return false;
+  if (action.type != ControlType::keyboard && action.type != ControlType::text_input) return false;
+  if (displays_[display_index_].kind == "virtual") {
+    const auto resolve = [this] {
+      return static_cast<HWND>(mouse_->IndependentKeyboardTarget(display_index_));
+    };
+    const auto result = action.type == ControlType::text_input
+        ? virtual_keyboard_.Text(action.text, resolve, PostMessageW)
+        : virtual_keyboard_.Key(static_cast<UINT>(action.k.key_value),
+                                action.k.flag == KeyFlag::key_down, action.k.scan_code,
+                                action.k.extended, resolve, PostMessageW);
+    // No message was posted on rejection. The session has consumed seq, but
+    // the display and lease are still valid. A partial text effect is uncertain.
+    Require(result != VirtualKeyboard::Result::unavailable, "input_target_unavailable");
+    return result == VirtualKeyboard::Result::sent;
   }
   if (action.type == ControlType::text_input)
     return keyboard_->SendTextCommand(action.text) == 0;
-  if (action.type != ControlType::keyboard) return false;
   const bool down = action.k.flag == KeyFlag::key_down;
   const auto key = std::make_tuple(action.k.key_value, action.k.scan_code, action.k.extended);
   if (!down && !pressed_keys_.count(key)) return false;
@@ -678,8 +699,15 @@ bool WindowsDesktop::Input(const RemoteAction& action) {
   return true;
 }
 
+bool WindowsDesktop::ReleaseVirtualKeys() {
+  return virtual_keyboard_.Release([this]() -> HWND {
+    if (display_index_ < 0 || !mouse_) return nullptr;
+    return static_cast<HWND>(mouse_->IndependentKeyboardTarget(display_index_));
+  }, PostMessageW);
+}
+
 bool WindowsDesktop::Release() {
-  bool ok = true;
+  bool ok = ReleaseVirtualKeys();
   if (keyboard_) {
     for (const auto& [key, scan_code, extended] : pressed_keys_)
       ok = keyboard_->SendKeyboardCommand(static_cast<int>(key), false, scan_code, extended) == 0 && ok;

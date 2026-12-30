@@ -219,6 +219,17 @@ Missing or stale targets and rejected messages do not fall back to global
 input. Applications that require foreground activation, raw input, or native
 non-client gestures may not respond to window messages.
 
+The Windows DLL advertises `displayEvents: true` in its bind reply. Clients
+must check the capability before allowing virtual-display input. The DLL
+posts `WM_KEYDOWN`, `WM_KEYUP` and committed UTF-16 `WM_CHAR` messages
+without changing the system keyboard state. Global shortcuts and controls
+that depend on physical modifier state are unsupported. A rejected event
+returns `input_target_unavailable` after consuming its sequence number and
+leaves the lease and display available. A partially delivered text packet
+returns `effect_unknown` and revokes the session. Never retry it automatically.
+The headless library smoke test uses simulated destinations to check key
+pairing, text, rejected delivery, and target changes.
+
 The bind object may include an optional `applications` object for the host-side
 application MCP broker. Each key is a registered application identifier and
 each value contains `revision`, `generation` and a bounded `tools` array. A

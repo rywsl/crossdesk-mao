@@ -6,6 +6,7 @@
 #include <Windows.h>
 
 #include "session.h"
+#include "virtual_keyboard.h"
 #include "device_controller_factory.h"
 #include "screen_capturer_factory.h"
 #include "../desktop/src/platform/windows/virtual_display/virtual_display_provisioner.h"
@@ -83,6 +84,7 @@ class WindowsDesktop {
                const char* stream_id,
                const MiniRtcNativeVideoFrame* native_frame);
   void RebuildDisplays();
+  bool ReleaseVirtualKeys();
   void ConfigurePhysicalMouseIsolation();
   void RestorePhysicalMouseIsolation();
   void RestoreDisplay(int index);
@@ -117,6 +119,7 @@ class WindowsDesktop {
   } encoded_cache_;
   bool initialized_ = false;
   bool running_ = false;
+  VirtualKeyboard virtual_keyboard_;
   std::set<std::tuple<std::size_t, std::uint32_t, bool>> pressed_keys_;
   ::crossdesk::VirtualDisplayProvisioner virtual_display_;
 };

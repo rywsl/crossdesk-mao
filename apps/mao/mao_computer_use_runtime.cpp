@@ -105,7 +105,8 @@ struct Core {
       desktop_->RefreshDisplays();
       return Base({{"protocol", "mao.crossdesk.local/1"}, {"mode", "display_inventory"},
                    {"targetScope", "display"}, {"windowTargets", false},
-                   {"captureBgrx32", true}, {"displayRevision", desktop_->revision()},
+                   {"displayEvents", true}, {"captureBgrx32", true},
+                   {"displayRevision", desktop_->revision()},
                    {"displays", Inventory(*desktop_)}});
 #else
       return Base({{"protocol", "mao.crossdesk.local/1"}, {"mode", "watch"},
