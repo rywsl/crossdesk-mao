@@ -475,13 +475,13 @@ struct PlatformMouseController::WindowRoute {
         else {
           auto& placement = clicks->placement;
           clicks->rejected = !pending.Finish(target.root, target.bounds, position,
-              [&](const std::wstring& id, bool launch) {
-                if (launch) {
-                  return TaskbarAction::IsTaskbar(target.root) &&
-                         placement.Open(target.root, target.monitor, target.bounds, id);
-                }
-                return placement.Menu(target.root, target.monitor, target.bounds,
-                                      BelongsToShell(target.root), id);
+              [&](const std::wstring& id) {
+                return TaskbarAction::IsTaskbar(target.root) &&
+                       placement.Open(target.root, target.monitor, target.bounds, id);
+              },
+              [&](shell_menu::App app) {
+                placement.Menu(target.root, target.monitor, target.bounds,
+                               BelongsToShell(target.root), app);
               });
           if (clicks->rejected) placement.Cancel();
         }

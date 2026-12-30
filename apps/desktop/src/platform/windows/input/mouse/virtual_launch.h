@@ -2,6 +2,7 @@
 #pragma once
 
 #include "shell_launch.h"
+#include "shell_menu.h"
 #include "../../windows_thread_dpi.h"
 #include <dwmapi.h>
 #include <tlhelp32.h>
@@ -102,6 +103,14 @@ inline bool ChildOf(DWORD pid, DWORD parent) {
   return false;
 }
 
+inline bool IsTerminal(HWND window, HANDLE process) {
+  wchar_t name[128]{}, family[PACKAGE_FAMILY_NAME_MAX_LENGTH + 1]{};
+  UINT32 size = ARRAYSIZE(family);
+  return GetClassNameW(window, name, ARRAYSIZE(name)) &&
+         GetPackageFamilyName(process, &size, family) == ERROR_SUCCESS &&
+         shell_menu::TerminalIdentity(name, family);
+}
+
 inline bool HasIdentity(HANDLE process, const shell_launch::Result& app) {
   if (!app.app_id.empty()) {
     wchar_t id[APPLICATION_USER_MODEL_ID_MAX_LENGTH + 1]{};
@@ -145,10 +154,8 @@ class Placement {
   }
 
   bool Menu(HWND root, HMONITOR monitor, RECT display, bool shell,
-            const std::wstring& command = {}) {
-    // The desktop shell handles its own commands. Only stable, known command
-    // identifiers identify the target. An extension's numeric index does not.
-    if (shell && command != L"Display" && command != L"Personalize") {
+            shell_menu::App command = shell_menu::App::unknown) {
+    if (shell && command == shell_menu::App::unknown) {
       Cancel();
       return false;
     }
@@ -159,7 +166,7 @@ class Placement {
   // Capture all pre-existing top-level handles, including hidden and minimized
   // ones, before invocation. Only a newly created, normal app window qualifies.
   bool Begin(HWND root, HMONITOR monitor, RECT display, bool shell,
-             const std::wstring& command = {}) {
+             shell_menu::App command = shell_menu::App::unknown) {
     Cancel();
     if (!Enabled() || !root || !monitor || !IsWindowVisible(root)) return false;
     Observation o;
@@ -176,7 +183,12 @@ class Placement {
         OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, o.source_pid));
     if (!o.source || !SameLogin(o.source.get())) return false;
     o.shell = shell;
-    if (shell && !command.empty()) {
+    o.terminal = shell && command == shell_menu::App::terminal;
+    if (o.terminal) {
+      // The shell extension may delegate to a running Windows Terminal.
+      // Attribute the new root to the verified package, not the launcher PID.
+      o.specific = true;
+    } else if (shell && command == shell_menu::App::settings) {
       wchar_t dir[MAX_PATH]{};
       const UINT size = GetSystemWindowsDirectoryW(dir, MAX_PATH);
       if (!size || size >= MAX_PATH) return false;
@@ -193,7 +205,8 @@ class Placement {
     GetSystemTimePreciseAsFileTime(&o.started);
     o.deadline = GetTickCount64() + (shell ? 4000 : 2000);
     pending_ = std::move(o);
-    if (report_) report_(shell ? "shell_observed" : "menu_observed");
+    if (report_) report_(pending_->terminal ? "terminal_observed" :
+                         shell ? "shell_observed" : "menu_observed");
     return true;
   }
 
@@ -214,7 +227,8 @@ class Placement {
     if (!pending_) return;
     auto& o = *pending_;
     const auto now = GetTickCount64();
-    if (index != index_ || now >= o.deadline) return Cancel("expired");
+    if (index != index_ || now >= o.deadline)
+      return Cancel(o.queued ? "move_unconfirmed" : "expired");
     if (now < o.next) return;
     ScopedWindowsPhysicalCoordinates coordinates;
     MONITORINFOEXW current{};
@@ -224,6 +238,17 @@ class Placement {
         std::wcscmp(o.output.szDevice, current.szDevice))
       return Cancel("display_changed");
     o.next = now + 65;
+    if (o.queued) {
+      // SetWindowPos is asynchronous. Verify the actual result without
+      // retrying a move or selecting a replacement HWND.
+      const auto& id = *o.candidate;
+      WINDOWINFO info{sizeof(info)};
+      if (!id.Current() || !IsAppWindow(id.window, info)) return Cancel("stale_window");
+      if (MonitorFromWindow(id.window, MONITOR_DEFAULTTONULL) == o.monitor &&
+          (Contains(current.rcMonitor, info.rcWindow) || IsZoomed(id.window)))
+        return Cancel("move_confirmed");
+      return;
+    }
     if (WaitForSingleObject(o.source.get(), 0) != WAIT_TIMEOUT) return Cancel("source_exited");
     if (!o.app.pid && !o.Uninterrupted()) return Cancel("input_changed");
     // Require a unique, stable candidate on two consecutive capture polls.
@@ -256,7 +281,10 @@ class Placement {
     const auto queued = SetWindowPos(id.window, HWND_TOP, dest.left, dest.top,
                                      dest.right - dest.left, dest.bottom - dest.top,
                                      SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS);
-    Cancel(queued ? "move_queued" : "move_rejected");
+    if (!queued) return Cancel("move_rejected");
+    o.queued = true;
+    o.deadline = now + 1200;
+    if (report_) report_("move_queued");
   }
 
  private:
@@ -281,7 +309,7 @@ class Placement {
     HMONITOR monitor{};
     MONITORINFOEXW output{};
     DWORD source_thread{}, source_pid{};
-    bool shell{}, specific{};
+    bool shell{}, specific{}, terminal{}, queued{};
     FILETIME started{};
     ULONGLONG deadline{}, next{};
     std::optional<DWORD> input;
@@ -293,6 +321,20 @@ class Placement {
       if (!input || !current) return false;
       if (input == current) return true;
       DWORD active = 0;
+      if (terminal) {
+        const auto current_foreground = GetForegroundWindow();
+        if (!current_foreground || !GetWindowThreadProcessId(current_foreground, &active))
+          return false;
+        shell_launch::detail::Handle process(
+            OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, active));
+        if (!process) return false;
+        const bool terminal_active = IsTerminal(current_foreground, process.get());
+        if (current_foreground == foreground) return !terminal_active;
+        // Terminal itself can become foreground during launch. Never accept
+        // a switch to a pre-existing physical Terminal or a different app.
+        return terminal_active && !std::binary_search(before.begin(), before.end(),
+                                                       current_foreground, std::less<HWND>{});
+      }
       return !shell && foreground && foreground == GetForegroundWindow() &&
              GetWindowThreadProcessId(foreground, &active) && active != source_pid;
     }
@@ -334,7 +376,8 @@ class Placement {
     e.exact_process =
         fresh && o.app.pid == id.pid && CompareFileTime(&created, &o.app.created) == 0;
     e.uninterrupted = o.Uninterrupted();
-    e.matching_app = !e.has_process && o.specific && HasIdentity(process.get(), o.app);
+    e.matching_app = !e.has_process && o.specific &&
+        (o.terminal ? IsTerminal(window, process.get()) : HasIdentity(process.get(), o.app));
     e.new_child = !o.specific && fresh && ChildOf(id.pid, o.source_pid);
     if (!Matches(e)) return TRUE;
     if (o.candidate) return FALSE;  // multiple plausible windows: cancel

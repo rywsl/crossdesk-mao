@@ -271,6 +271,7 @@ function setup_targets()
                 set_default(false)
                 set_languages("c++20")
                 add_files("apps/desktop/tests/" .. name .. ".cpp")
+                if name == "virtual_launch_test" then add_deps("windows_virtual_display") end
                 add_syslinks("user32", "shell32", "ole32", "uuid", "advapi32", "dwmapi")
         end
 

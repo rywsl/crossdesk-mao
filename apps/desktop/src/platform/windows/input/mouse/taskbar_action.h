@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
+#include "shell_menu.h"
+
 #include <cstdint>
 #include <iterator>
 #include <optional>
@@ -52,6 +54,7 @@ struct Target {
   Pattern pattern;
   std::uintptr_t owner = 0;
   std::wstring automation_id;
+  shell_menu::App menu_app = shell_menu::App::unknown;
 
   bool Valid() const {
     return root && monitor && pid && thread && !runtime_id.empty() &&
@@ -76,7 +79,7 @@ class Gesture {
         current.monitor != down->monitor || current.pid != down->pid ||
         current.thread != down->thread || !(current.display == down->display) ||
         current.runtime_id != down->runtime_id || current.pattern != down->pattern ||
-        current.automation_id != down->automation_id ||
+        current.automation_id != down->automation_id || current.menu_app != down->menu_app ||
         !down->bounds.Contains(current.point)) return false;
     const auto dx = std::int64_t(current.point.x) - down->point.x;
     const auto dy = std::int64_t(current.point.y) - down->point.y;
@@ -180,15 +183,15 @@ class DisplayAction {
 
   // Call only for the paired left-up in the same physical coordinate system.
   // Consume the down even on failure. Never retry or synthesize a second click.
-  template <typename Launch>
-  bool Finish(HWND root, RECT display, POINT physical, Launch launch) {
+  template <typename Launch, typename ObserveMenu>
+  bool Finish(HWND root, RECT display, POINT physical, Launch launch, ObserveMenu observe) {
     auto gesture = std::exchange(gesture_, {});
     return Resolve(root, display, physical, [&](const Target& hit, const Action& action) {
       return gesture.Finish(hit, [&](Pattern pattern) {
         if (pattern == Pattern::launch)
-          return launch(hit.automation_id.substr(taskbar_detail::kPrefixSize), true);
+          return launch(hit.automation_id.substr(taskbar_detail::kPrefixSize));
         if (virtual_apps_ && pattern == Pattern::invoke && kind_ == Kind::popup)
-          launch(hit.automation_id, false);
+          observe(hit.menu_app);
         switch (pattern) {
           case Pattern::expand: return action.Expand();
           case Pattern::invoke: return SUCCEEDED(action.invoke->Invoke());
@@ -213,7 +216,7 @@ class DisplayAction {
       hover_ = hit;
       hover_time_ = now;
       return hit.pattern == Pattern::expand && action.Expand();
-    });
+    }, true);
   }
 
   void ClearHover() { hover_.reset(); }
@@ -297,8 +300,28 @@ class DisplayAction {
     return true;
   }
 
+  // Only an Explorer-owned menu and its own provider can identify a Shell
+  // command. Read a label only for the selected numeric extension and never
+  // retain it in the gesture, logs or API.
+  static shell_menu::App MenuApp(IUIAutomationElement* element, DWORD pid,
+                                 const std::wstring& id) {
+    DWORD shell = 0;
+    int provider = 0;
+    if (!GetWindowThreadProcessId(GetShellWindow(), &shell) || !shell || pid != shell ||
+        FAILED(element->get_CurrentProcessId(&provider)) || static_cast<DWORD>(provider) != shell)
+      return shell_menu::App::unknown;
+    if (!shell_menu::NumericId(id)) return shell_menu::Identify(id, {});
+    BSTR name = nullptr;
+    const auto status = element->get_CurrentName(&name);
+    const auto app = SUCCEEDED(status) && name
+        ? shell_menu::Identify(id, std::wstring_view(name, SysStringLen(name)))
+        : shell_menu::App::unknown;
+    SysFreeString(name);
+    return app;
+  }
+
   template <typename Found>
-  bool Resolve(HWND root, RECT display, POINT point, Found found) {
+  bool Resolve(HWND root, RECT display, POINT point, Found found, bool hover = false) {
     ScopedWindowsPhysicalCoordinates dpi;
     const auto monitor = MonitorFromPoint(point, MONITOR_DEFAULTTONULL);
     if (!Matches(root, display, point, monitor)) return false;
@@ -333,7 +356,7 @@ class DisplayAction {
     int budget = 512;
     if (!Search(tree.Get(), hit, 0, budget, element) || !element) return false;
     Action action;
-    if (virtual_apps_) {
+    if (virtual_apps_ && !hover) {
       BSTR raw_id = nullptr;
       if (SUCCEEDED(element->get_CurrentAutomationId(&raw_id)) && raw_id &&
           SysStringLen(raw_id) <= 32767) hit.automation_id.assign(raw_id, SysStringLen(raw_id));
@@ -360,6 +383,8 @@ class DisplayAction {
       hit.pattern = taskbar_detail::MenuPattern(expandable, action.invoke.Get() != nullptr,
                                                  action.toggle.Get() != nullptr,
                                                  action.select.Get() != nullptr);
+      if (virtual_apps_ && !hover && hit.pattern == Pattern::invoke)
+        hit.menu_app = MenuApp(element.Get(), pid, hit.automation_id);
     }
     if (kind_ == Kind::taskbar && virtual_apps_ &&
         taskbar_detail::IsAppButton(hit.automation_id)) {
