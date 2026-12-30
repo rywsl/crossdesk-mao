@@ -78,6 +78,8 @@ class WindowsDesktop {
                const char* stream_id,
                const MiniRtcNativeVideoFrame* native_frame);
   void RebuildDisplays();
+  void ConfigurePhysicalMouseIsolation();
+  void RestorePhysicalMouseIsolation();
   void RestoreDisplay(int index);
   static std::string DisplayKey(const DisplayInfo& display, std::size_t index,
                                 const std::string& session_key);
@@ -100,6 +102,10 @@ class WindowsDesktop {
   int frame_height_ = 0;
   bool initialized_ = false;
   bool running_ = false;
+  bool physical_mouse_clip_saved_ = false;
+  bool human_control_ = false;
+  RECT previous_mouse_clip_{};
+  std::string physical_mouse_key_;
   std::set<std::tuple<std::size_t, std::uint32_t, bool>> pressed_keys_;
   ::crossdesk::VirtualDisplayProvisioner virtual_display_;
 };
