@@ -61,6 +61,9 @@ class MouseController : public DeviceController {
   virtual unsigned ReleasePressedButtons(unsigned mask = kAllMouseButtons) = 0;
   virtual void UpdateDisplayInfoList(
       const std::vector<DisplayInfo>&) {}
+  // Only the platform implementation can resolve an independent click into
+  // a currently valid, display-local keyboard destination.
+  virtual void* IndependentKeyboardTarget(int) { return nullptr; }
 };
 
 // Hooks for multi-event text injection, called synchronously by the input worker.
