@@ -77,6 +77,7 @@ class PlatformMouseController final : public MouseController {
     HMONITOR monitor;
     RECT bounds;
     std::string display_name;
+    POINT hit;
     bool operator==(const WindowTarget& other) const {
       return window == other.window && root == other.root && pid == other.pid &&
              thread == other.thread && window_class == other.window_class &&

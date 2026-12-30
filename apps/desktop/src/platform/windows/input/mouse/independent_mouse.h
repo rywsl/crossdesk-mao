@@ -5,6 +5,16 @@
 
 namespace crossdesk {
 
+// A desktop view or an application window may span multiple monitors.
+// Keep the original physical hit anchored within both the output and HWND.
+template <typename Rect>
+bool ContainsDisplayHit(const Rect& display, const Rect& window, long x, long y) {
+  return display.left <= x && x < display.right &&
+         display.top <= y && y < display.bottom &&
+         window.left <= x && x < window.right &&
+         window.top <= y && y < window.bottom;
+}
+
 enum class MouseMessage { move, down, up, vertical, horizontal, leave };
 
 // One display-local pointer. A held button pins all drag and release messages
@@ -13,6 +23,9 @@ template <typename Target, typename Point>
 class IndependentMouse {
  public:
   const std::optional<Target>& clicked() const { return clicked_; }
+  const std::optional<Target>& keyboard_target() const {
+    return clicked_ || !hover_delivered_ ? clicked_ : hover_;
+  }
   const std::optional<Point>& position() const { return position_; }
   unsigned pressed() const { return pressed_; }
 
@@ -39,6 +52,7 @@ class IndependentMouse {
       auto hit = route.Hit(point);
       if (hover_ && (!hit || !(*hit == *hover_))) Leave(route);
       hover_ = hit;
+      hover_delivered_ = false;
       if (down) clicked_.reset();
     }
     if (!hover_) {
@@ -54,6 +68,7 @@ class IndependentMouse {
     position_ = point;
     pressed_ = next;
     if (down) clicked_ = hover_;
+    if (message == MouseMessage::move && !pressed_) hover_delivered_ = true;
     return true;
   }
 
@@ -77,17 +92,20 @@ class IndependentMouse {
     if (hover_ && position_ && route.Current(*hover_))
       route.Post(*hover_, MouseMessage::leave, *position_, 0, 0, 0);
     hover_.reset();
+    hover_delivered_ = false;
   }
   void Reset() {
     hover_.reset();
     clicked_.reset();
     position_.reset();
+    hover_delivered_ = false;
     pressed_ = 0;
     pending_up_ = 0;
   }
   std::optional<Target> hover_, clicked_;
   std::optional<Point> position_;
   unsigned pressed_ = 0;
+  bool hover_delivered_ = false;
   unsigned pending_up_ = 0;
 };
 

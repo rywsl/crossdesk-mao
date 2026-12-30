@@ -372,6 +372,15 @@ struct PlatformMouseController::WindowRoute {
            MonitorFromWindow(window, MONITOR_DEFAULTTONULL) == monitor;
   }
 
+  static bool OnOutput(HWND window, const WindowTarget& target) {
+    if (!window || !IsWindowVisible(window) || !IsWindowEnabled(window)) return false;
+    RECT area{};
+    // MonitorFromWindow picks the largest overlap. Explorer's shared desktop
+    // and windows straddling a seam also accept hits on their smaller output.
+    if (!GetWindowRect(window, &area)) return false;
+    return ContainsDisplayHit(target.bounds, area, target.hit.x, target.hit.y);
+  }
+
   bool Current(const WindowTarget& target) const {
     MONITORINFOEXW monitor{};
     monitor.cbSize = sizeof(monitor);
@@ -382,7 +391,8 @@ struct PlatformMouseController::WindowRoute {
         (display && (display->name != target.display_name ||
                      display->left != target.bounds.left || display->top != target.bounds.top ||
                      display->right != target.bounds.right || display->bottom != target.bounds.bottom)) ||
-        !OnMonitor(target.window, target.monitor) || !OnMonitor(target.root, target.monitor) ||
+        MonitorFromPoint(target.hit, MONITOR_DEFAULTTONULL) != target.monitor ||
+        !OnOutput(target.window, target) || !OnOutput(target.root, target) ||
         IsIconic(target.root) || GetAncestor(target.window, GA_ROOT) != target.root ||
         GetWindowThreadProcessId(target.window, &pid) != target.thread || pid != target.pid ||
         GetClassLongPtrW(target.window, GCW_ATOM) != target.window_class) return false;
@@ -401,7 +411,7 @@ struct PlatformMouseController::WindowRoute {
     const auto atom = GetClassLongPtrW(hit, GCW_ATOM);
     if (!thread || !pid || !atom) return std::nullopt;
     WindowTarget target{hit, GetAncestor(hit, GA_ROOT), pid, thread, atom,
-                        monitor, bounds, display->name};
+                        monitor, bounds, display->name, point};
     if (!Current(target)) return std::nullopt;
     return target;
   }
@@ -624,7 +634,7 @@ int PlatformMouseController::SendSyntheticMouseCommand(
 }
 
 void* PlatformMouseController::IndependentKeyboardTarget(int display_index) {
-  const auto& clicked = independent_mouse_.clicked();
+  const auto& clicked = independent_mouse_.keyboard_target();
   if (!clicked) return nullptr;
   std::lock_guard lock(display_info_mutex_);
   if (display_index < 0 || static_cast<std::size_t>(display_index) >= display_info_list_.size())
@@ -632,10 +642,16 @@ void* PlatformMouseController::IndependentKeyboardTarget(int display_index) {
   ScopedWindowsPhysicalCoordinates coordinates;
   WindowRoute route{&display_info_list_[display_index]};
   if (!route.Current(*clicked)) return nullptr;
+  // Recheck an unclicked hover against the current z-order. Never redirect
+  // keystrokes to whichever window replaced the original target.
+  if (!independent_mouse_.clicked() && WindowFromPhysicalPoint(clicked->hit) != clicked->window)
+    return nullptr;
   GUITHREADINFO gui{};
   gui.cbSize = sizeof(gui);
   if (GetGUIThreadInfo(clicked->thread, &gui) && gui.hwndFocus &&
       GetAncestor(gui.hwndFocus, GA_ROOT) == clicked->root &&
+      IsChild(clicked->window, gui.hwndFocus) &&
+      WindowRoute::OnOutput(gui.hwndFocus, *clicked) &&
       WindowRoute::OnMonitor(gui.hwndFocus, clicked->monitor)) {
     DWORD pid = 0;
     if (GetWindowThreadProcessId(gui.hwndFocus, &pid) == clicked->thread && pid == clicked->pid)

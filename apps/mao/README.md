@@ -219,8 +219,12 @@ using a simulated cursor without moving the system pointer.
 The independent Windows pointer maps Web coordinates to the selected display
 and posts mouse messages to the window under that point. It does not inject
 touch, activate windows, or move the system cursor. Drags keep their original
-target until release. On virtual displays, keyboard events require a successful
-click and go to the validated window or a focused child on the same display.
+target until release. A physical hit inside both the selected output and the
+window is valid even when the shell or app spans several monitors. Before
+the first click, keyboard events can follow a delivered move after checking
+that the same control is still at the hit point. After a click, keys go to
+the validated control or its focused descendant at the point. A previously
+focused sibling cannot receive those keys.
 Missing or stale targets and rejected messages do not fall back to global
 input. Applications that require foreground activation, raw input, or native
 non-client gestures may not respond to window messages.

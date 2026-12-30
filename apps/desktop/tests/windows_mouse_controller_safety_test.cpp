@@ -34,6 +34,18 @@ struct FakeRoute {
 bool CheckIndependentMouse() {
   crossdesk::IndependentMouse<int, int> pointer;
   FakeRoute route;
+  route.hit = 7;
+  if (!pointer.Dispatch(route, MouseMessage::move, 15) ||
+      pointer.keyboard_target() != 7 || pointer.clicked()) return false;
+  route.hit = 9;
+  if (!pointer.Dispatch(route, MouseMessage::move, 16) ||
+      pointer.keyboard_target() != 9) return false;
+  route.reject = true;
+  if (pointer.Dispatch(route, MouseMessage::down, 16) || pointer.keyboard_target()) return false;
+  route.reject = false;
+  route.hit = 0;
+  pointer.Release(route,7);
+  route.events.clear();
   for (int i = 0; i < 100; ++i)
     if (!pointer.Dispatch(route, MouseMessage::move, i)) return false;
   if (!route.events.empty() || pointer.position() != 99 || pointer.clicked() ||
@@ -51,7 +63,8 @@ bool CheckIndependentMouse() {
         route.events.back().button != i || pointer.pressed()) return false;
     if (!pointer.Dispatch(route, MouseMessage::move, 37) ||
         route.events[route.events.size() - 2].message != MouseMessage::leave ||
-        route.events.back().target != 2 || pointer.clicked() != 1) return false;
+        route.events.back().target != 2 || pointer.clicked() != 1 ||
+        pointer.keyboard_target() != 1) return false;
   }
   for (auto wheel : {MouseMessage::horizontal, MouseMessage::vertical}) {
     if (!pointer.Dispatch(route, wheel, 40, 0, -120) ||
@@ -62,7 +75,7 @@ bool CheckIndependentMouse() {
   route.hit = 3;
   const auto size = route.events.size();
   if (pointer.Dispatch(route, MouseMessage::up, 46) || route.events.size() != size ||
-      pointer.clicked() || pointer.pressed()) return false;
+      pointer.clicked() || pointer.keyboard_target() || pointer.pressed()) return false;
   if (!pointer.Dispatch(route, MouseMessage::down, 48)) return false;
   route.reject = true;
   if (pointer.Dispatch(route, MouseMessage::up, 50) ||
@@ -96,6 +109,16 @@ struct FakeCursor {
 };
 
 bool CheckIsolation() {
+  // The Explorer desktop covers both outputs. Only the hit position
+  // identifies which display is being controlled.
+  const CursorBounds shell{0,0,5360,1440}, output{3440,0,5360,1080};
+  const CursorBounds physical{0,0,3440,1440}, child_area{3900,200,4700,500};
+  if (!crossdesk::ContainsDisplayHit(output,shell,4265,454) ||
+      !crossdesk::ContainsDisplayHit(output,child_area,4265,454) ||
+      crossdesk::ContainsDisplayHit(output,physical,4265,454) ||
+      crossdesk::ContainsDisplayHit(output,shell,3439,454) ||
+      crossdesk::ContainsDisplayHit(output,shell,5360,454) ||
+      crossdesk::ContainsDisplayHit(output,shell,4265,1080)) return false;
   std::vector<TestDisplay> displays{
       {"physical", -1920, 0, 1920, 1080}, {"physical", 0, 0, 1920, 1080}};
   if (PhysicalCursorBounds(displays, 500, 0)) return false;
