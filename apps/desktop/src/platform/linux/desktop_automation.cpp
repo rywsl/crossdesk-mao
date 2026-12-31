@@ -612,10 +612,14 @@ DesktopSnapshot DesktopTree(int pid, int limit, int depth) {
   throw std::runtime_error("ATSPI_NOT_BUILT");
 #endif
 }
-nlohmann::json DesktopLaunch(const std::string& application, int) {
+nlohmann::json DesktopLaunch(const std::string& application,
+                             const DesktopDisplayTarget*) {
   if (application.empty() || application.front() != '/' || access(application.c_str(), X_OK) != 0)
     throw std::invalid_argument("APPLICATION_UNAVAILABLE");
   return Spawn(application);
 }
-nlohmann::json DesktopOpenUrl(const std::string& url, int) { return Spawn("/usr/bin/xdg-open", url); }
+nlohmann::json DesktopOpenUrl(const std::string& url,
+                              const DesktopDisplayTarget*) {
+  return Spawn("/usr/bin/xdg-open", url);
+}
 } // namespace crossdesk

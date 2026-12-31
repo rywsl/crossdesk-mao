@@ -4,6 +4,7 @@
 #include <Windows.h>
 #include "windows_thread_dpi.h"
 #include "service/interactive_desktop.h"
+#include "screen_capturer/display_label.h"
 #include <UIAutomation.h>
 #include <shellapi.h>
 #include <wrl/client.h>
@@ -18,25 +19,26 @@ using nlohmann::json;
 using Microsoft::WRL::ComPtr;
 using Bstr = std::unique_ptr<OLECHAR, decltype(&SysFreeString)>;
 
-struct MonitorLookup {
-  int wanted = -1;
-  int seen = 0;
-  HMONITOR result = nullptr;
-};
-
-BOOL CALLBACK FindMonitor(HMONITOR monitor, HDC, LPRECT, LPARAM data) {
-  auto& lookup = *reinterpret_cast<MonitorLookup*>(data);
-  if (lookup.wanted >= 0 && lookup.seen++ == lookup.wanted) {
-    lookup.result = monitor;
-    return FALSE;
-  }
-  return TRUE;
-}
-
-HMONITOR MonitorForDisplayIndex(int display_index) {
-  if (display_index < 0) return nullptr;
-  MonitorLookup lookup{display_index};
-  EnumDisplayMonitors(nullptr, nullptr, FindMonitor, reinterpret_cast<LPARAM>(&lookup));
+HMONITOR MonitorForDisplayTarget(const DesktopDisplayTarget& target) {
+  struct Lookup {
+    const DesktopDisplayTarget& target;
+    HMONITOR result = nullptr;
+  } lookup{target};
+  EnumDisplayMonitors(nullptr, nullptr,
+      [](HMONITOR monitor, HDC, LPRECT, LPARAM data) -> BOOL {
+        auto& lookup = *reinterpret_cast<Lookup*>(data);
+        MONITORINFOEXW info{};
+        info.cbSize = sizeof(info);
+        if (!GetMonitorInfoW(monitor, &info) ||
+            GetDisplayLabel(info.szDevice) != lookup.target.name ||
+            info.rcMonitor.left != lookup.target.left ||
+            info.rcMonitor.top != lookup.target.top ||
+            info.rcMonitor.right != lookup.target.right ||
+            info.rcMonitor.bottom != lookup.target.bottom)
+          return TRUE;
+        lookup.result = monitor;
+        return FALSE;
+      }, reinterpret_cast<LPARAM>(&lookup));
   return lookup.result;
 }
 
@@ -45,6 +47,49 @@ MONITORINFO MonitorWorkArea(HMONITOR monitor) {
   if (!monitor || !GetMonitorInfoW(monitor, &info))
     throw std::runtime_error("DISPLAY_UNAVAILABLE");
   return info;
+}
+
+struct ProcessWindowLookup {
+  DWORD pid = 0;
+  HWND window = nullptr;
+};
+
+BOOL CALLBACK FindProcessWindow(HWND window, LPARAM data) {
+  auto& lookup = *reinterpret_cast<ProcessWindowLookup*>(data);
+  DWORD pid = 0;
+  if (!IsWindowVisible(window) || GetWindow(window, GW_OWNER) ||
+      GetAncestor(window, GA_ROOT) != window ||
+      !GetWindowThreadProcessId(window, &pid) || pid != lookup.pid)
+    return TRUE;
+  lookup.window = window;
+  return FALSE;
+}
+
+bool PlaceProcessWindow(DWORD pid, HMONITOR monitor, const MONITORINFO& area) {
+  const auto deadline = GetTickCount64() + 3000;
+  while (GetTickCount64() < deadline) {
+    ProcessWindowLookup lookup{pid};
+    EnumWindows(FindProcessWindow, reinterpret_cast<LPARAM>(&lookup));
+    if (lookup.window) {
+      if (MonitorFromWindow(lookup.window, MONITOR_DEFAULTTONULL) != monitor) {
+        RECT bounds{};
+        if (!GetWindowRect(lookup.window, &bounds)) return false;
+        const LONG width = bounds.right - bounds.left;
+        const LONG height = bounds.bottom - bounds.top;
+        const LONG work_width = area.rcWork.right - area.rcWork.left;
+        const LONG work_height = area.rcWork.bottom - area.rcWork.top;
+        const LONG x = area.rcWork.left + ((work_width - (std::min)(width, work_width)) / 2);
+        const LONG y = area.rcWork.top + ((work_height - (std::min)(height, work_height)) / 2);
+        if (!SetWindowPos(lookup.window, HWND_TOP, x, y,
+                          (std::min)(width, work_width), (std::min)(height, work_height),
+                          SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS))
+          return false;
+      }
+      if (MonitorFromWindow(lookup.window, MONITOR_DEFAULTTONULL) == monitor) return true;
+    }
+    Sleep(40);
+  }
+  return false;
 }
 
 std::string Utf8(BSTR value) {
@@ -270,18 +315,19 @@ DesktopSnapshot DesktopTree(int pid, int limit, int depth) {
   }
   return WindowTree(window, limit, depth);
 }
-nlohmann::json DesktopLaunch(const std::string& application, int display_index) {
+nlohmann::json DesktopLaunch(const std::string& application,
+                             const DesktopDisplayTarget* target) {
   const auto path = Wide(application);
   if (path.size() < 7 || path[1] != L':' || (path[2] != L'\\' && path[2] != L'/') ||
       _wcsicmp(path.c_str() + path.size() - 4, L".exe") != 0 || GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES)
     throw std::invalid_argument("APPLICATION_UNAVAILABLE");
-  if (display_index < 0) {
+  if (!target) {
     if (reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", path.c_str(), nullptr, nullptr,
                                                 SW_SHOWNORMAL)) <= 32)
       throw std::runtime_error("UI_ACTION_FAILED");
     return {{"accepted", true}};
   }
-  const auto monitor = MonitorForDisplayIndex(display_index);
+  const auto monitor = MonitorForDisplayTarget(*target);
   const auto area = MonitorWorkArea(monitor);
   STARTUPINFOW startup{sizeof(startup)};
   startup.dwFlags = STARTF_USESHOWWINDOW | STARTF_USEPOSITION;
@@ -296,12 +342,16 @@ nlohmann::json DesktopLaunch(const std::string& application, int display_index) 
     throw std::runtime_error("UI_ACTION_FAILED");
   CloseHandle(process.hThread);
   const auto pid = process.dwProcessId;
+  const bool display_verified = PlaceProcessWindow(pid, monitor, area);
   CloseHandle(process.hProcess);
-  return {{"accepted", true}, {"display_index", display_index}, {"pid", pid}};
+  if (!display_verified) throw std::runtime_error("DISPLAY_PLACEMENT_FAILED");
+  return {{"accepted", true}, {"display_index", target->index}, {"display", target->name},
+          {"pid", pid}, {"display_verified", true}};
 }
-nlohmann::json DesktopOpenUrl(const std::string& url, int display_index) {
+nlohmann::json DesktopOpenUrl(const std::string& url,
+                              const DesktopDisplayTarget* target) {
   const auto value = Wide(url);
-  if (display_index < 0) {
+  if (!target) {
     if (reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", value.c_str(), nullptr, nullptr,
                                                 SW_SHOWNORMAL)) <= 32)
       throw std::runtime_error("UI_ACTION_FAILED");
@@ -310,13 +360,13 @@ nlohmann::json DesktopOpenUrl(const std::string& url, int display_index) {
   SHELLEXECUTEINFOW request{sizeof(request)};
   request.fMask = SEE_MASK_HMONITOR | SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC |
                  SEE_MASK_FLAG_NO_UI;
-  request.hMonitor = MonitorForDisplayIndex(display_index);
+  request.hMonitor = MonitorForDisplayTarget(*target);
   MonitorWorkArea(static_cast<HMONITOR>(request.hMonitor));
   request.lpVerb = L"open";
   request.lpFile = value.c_str();
   request.nShow = SW_SHOWNORMAL;
   if (!ShellExecuteExW(&request)) throw std::runtime_error("UI_ACTION_FAILED");
   if (request.hProcess) CloseHandle(request.hProcess);
-  return {{"accepted", true}, {"display_index", display_index}};
+  return {{"accepted", true}, {"display_index", target->index}, {"display", target->name}};
 }
 } // namespace crossdesk

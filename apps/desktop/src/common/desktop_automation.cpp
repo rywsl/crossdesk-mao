@@ -25,10 +25,18 @@ json DesktopAutomation::Execute(const std::string& owner, const json& request) {
     const auto display_index = request.value("display_index", -1);
     if (display_index < -1 || display_index > 63)
       throw std::invalid_argument("INVALID_ARGUMENT");
-    if (operation == "launch") return DesktopLaunch(value, display_index);
+    std::optional<DesktopDisplayTarget> target;
+    if (display_index >= 0) {
+      if (!display_resolver_) throw std::runtime_error("DISPLAY_UNAVAILABLE");
+      target = display_resolver_(display_index);
+      if (!target || target->index != display_index || target->name.empty() ||
+          target->right <= target->left || target->bottom <= target->top)
+        throw std::runtime_error("DISPLAY_UNAVAILABLE");
+    }
+    if (operation == "launch") return DesktopLaunch(value, target ? &*target : nullptr);
     if (value.rfind("https://", 0) != 0 && value.rfind("http://", 0) != 0)
       throw std::invalid_argument("INVALID_URL");
-    return DesktopOpenUrl(value, display_index);
+    return DesktopOpenUrl(value, target ? &*target : nullptr);
   }
   DesktopItem item;
   auto found = snapshots_.end();
@@ -84,7 +92,11 @@ json DesktopAutomation::Execute(const std::string& owner, const json& request) {
 json DesktopCapabilities() { return {{"available", false}}; }
 DesktopSnapshot DesktopWindows() { throw std::runtime_error("UI_AUTOMATION_UNSUPPORTED"); }
 DesktopSnapshot DesktopTree(int, int, int) { throw std::runtime_error("UI_AUTOMATION_UNSUPPORTED"); }
-json DesktopLaunch(const std::string&, int) { throw std::runtime_error("UI_AUTOMATION_UNSUPPORTED"); }
-json DesktopOpenUrl(const std::string&, int) { throw std::runtime_error("UI_AUTOMATION_UNSUPPORTED"); }
+json DesktopLaunch(const std::string&, const DesktopDisplayTarget*) {
+  throw std::runtime_error("UI_AUTOMATION_UNSUPPORTED");
+}
+json DesktopOpenUrl(const std::string&, const DesktopDisplayTarget*) {
+  throw std::runtime_error("UI_AUTOMATION_UNSUPPORTED");
+}
 #endif
 } // namespace crossdesk

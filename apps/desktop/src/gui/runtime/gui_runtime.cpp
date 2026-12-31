@@ -80,7 +80,18 @@ GuiRuntime::GuiRuntime()
 #endif
             return devices_.ReleaseRemoteMouseButtons(id, mask)
                        ? InputOutcome::applied : InputOutcome::failed;
-          }) {}
+          }) {
+  desktop_automation_.SetDisplayResolver([this](int index)
+      -> std::optional<DesktopDisplayTarget> {
+    const auto displays = devices_.display_info_list();
+    if (index < 0 || static_cast<size_t>(index) >= displays.size()) return std::nullopt;
+    const auto& display = displays[static_cast<size_t>(index)];
+    if (display.name.empty() || display.right <= display.left || display.bottom <= display.top)
+      return std::nullopt;
+    return DesktopDisplayTarget{index, display.name, display.left, display.top,
+                                display.right, display.bottom};
+  });
+}
 
 GuiRuntime::~GuiRuntime() {
   {
