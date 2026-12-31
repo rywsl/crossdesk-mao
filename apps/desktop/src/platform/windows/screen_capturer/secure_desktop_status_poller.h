@@ -11,6 +11,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <functional>
+#include <algorithm>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -69,6 +70,13 @@ class SecureDesktopStatusPoller {
   explicit SecureDesktopStatusPoller(Query query,
                                      std::chrono::milliseconds interval)
       : thread_([this, query = std::move(query), interval]() {
+          // A missing secure-desktop service is expected on ordinary desktop
+          // sessions and can also be transient while the service/helper is
+          // starting.  Back off boundedly after failed probes so a missing
+          // pipe cannot create a 250 ms retry storm, while a healthy reply
+          // immediately restores the normal detection cadence.
+          const auto max_interval = interval * 8;
+          auto next_interval = interval;
           std::unique_lock<std::mutex> lock(mutex_);
           while (!stopping_) {
             lock.unlock();
@@ -81,8 +89,15 @@ class SecureDesktopStatusPoller {
             sample_.status.UpdateFrom(std::move(latest));
             sample_.query_ms = elapsed.count();
             pending_ = true;
-            // Even a failed/slow query gets a pause, avoiding a retry storm.
-            wake_.wait_for(lock, interval, [this] { return stopping_; });
+            const bool healthy = sample_.status.service_available ||
+                                 sample_.status.desktop_state_known;
+            if (healthy) {
+              next_interval = interval;
+            } else {
+              next_interval = (std::min)(max_interval, next_interval * 2);
+            }
+            wake_.wait_for(lock, next_interval,
+                           [this] { return stopping_; });
           }
         }) {}
 

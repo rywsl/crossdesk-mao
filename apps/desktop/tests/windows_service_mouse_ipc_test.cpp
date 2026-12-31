@@ -254,5 +254,12 @@ int main() {
       "    return status;\n"
       "  }\n"
       "  auto status = ReadSecureDesktopServiceStatus();");
+  const std::string status_poller = ReadFile(
+      repo_root /
+      "apps/desktop/src/platform/windows/screen_capturer/secure_desktop_status_poller.h");
+  ok &= ExpectContains("secure_desktop_status_poller.h", status_poller,
+                       "const auto max_interval = interval * 8;");
+  ok &= ExpectContains("secure_desktop_status_poller.h", status_poller,
+                       "next_interval = (std::min)(max_interval, next_interval * 2);");
   return ok ? 0 : 1;
 }
