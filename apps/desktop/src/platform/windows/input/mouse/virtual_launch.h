@@ -271,7 +271,8 @@ class Placement {
     // created window.  Requiring the old Explorer input interval here made
     // every processless package launch cancel before identity matching could
     // run, which left the new window on the physical display.
-    if (!CanObserveLaunch(o.app.pid != 0, o.specific, o.Uninterrupted()))
+    const bool final_uninterrupted = !o.app.pid && !o.specific && o.Uninterrupted();
+    if (!CanObserveLaunch(o.app.pid != 0, o.specific, final_uninterrupted))
       return Cancel("input_changed");
     // Require a unique, stable candidate on two consecutive capture polls.
     // Never retry a move after a user or the app has repositioned the window.
@@ -299,7 +300,8 @@ class Placement {
     if (!id.Current() || !GetWindowRect(id.window, &last) || !EqualRect(&old, &last) ||
         IsRectEmpty(&dest) || !IsWindowVisible(id.window) || IsIconic(id.window))
       return Cancel("bounds_changed");
-    if (!CanObserveLaunch(o.app.pid != 0, o.specific, o.Uninterrupted()))
+    const bool uninterrupted = !o.app.pid && !o.specific && o.Uninterrupted();
+    if (!CanObserveLaunch(o.app.pid != 0, o.specific, uninterrupted))
       return Cancel("input_changed");
     const auto queued = SetWindowPos(id.window, HWND_TOP, dest.left, dest.top,
                                      dest.right - dest.left, dest.bottom - dest.top,
