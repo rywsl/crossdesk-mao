@@ -14,8 +14,6 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
-#include <filesystem>
-#include <fstream>
 #include <iterator>
 #include <optional>
 #include <mutex>
@@ -33,17 +31,6 @@ namespace {
 
 std::atomic<int> target_frame_rate{60};
 constexpr wchar_t kCrossDeskKey[] = L"SOFTWARE\\CrossDesk";
-
-void VddTopologyDiagnostic(const std::string& message) {
-  static std::mutex lock;
-  std::lock_guard<std::mutex> guard(lock);
-  wchar_t temporary[MAX_PATH]{};
-  const DWORD length = GetTempPathW(MAX_PATH, temporary);
-  if (!length || length >= MAX_PATH) return;
-  std::ofstream output(std::filesystem::path(temporary) / L"crossdesk-vdd-topology.log", std::ios::app);
-  if (!output) return;
-  output << GetCurrentProcessId() << ' ' << GetTickCount64() << ' ' << message << '\n';
-}
 
 std::string Narrow(const std::wstring& value) {
   if (value.empty()) return {};
@@ -580,6 +567,27 @@ PhysicalTopologySnapshot CapturePhysicalTopology() {
   return snapshot;
 }
 
+bool SameRefreshRate(const DISPLAYCONFIG_RATIONAL& left,
+                     const DISPLAYCONFIG_RATIONAL& right) {
+  if (!left.Numerator || !left.Denominator || !right.Numerator || !right.Denominator)
+    return left.Numerator == right.Numerator && left.Denominator == right.Denominator;
+  return static_cast<std::uint64_t>(left.Numerator) * right.Denominator ==
+         static_cast<std::uint64_t>(right.Numerator) * left.Denominator;
+}
+
+bool PhysicalTopologyMatches(const PhysicalTopologySnapshot& expected) {
+  if (expected.empty()) return false;
+  const auto observed = CapturePhysicalTopology();
+  if (observed.empty()) return false;
+  for (const auto& [key, entry] : expected) {
+    const auto found = observed.find(key);
+    if (found == observed.end() || found->second.active != entry.active) return false;
+    if ((entry.refresh_rate.Numerator || entry.refresh_rate.Denominator) &&
+        !SameRefreshRate(entry.refresh_rate, found->second.refresh_rate)) return false;
+  }
+  return true;
+}
+
 // A newly-created IDD target can be active in CCD while still sharing the
 // source group used by the current physical topology.  DXGI then reports no
 // HMONITOR for the VDD output, so the capture backend cannot expose it as an
@@ -683,6 +691,7 @@ bool TryActivateIndependentVddPath(const std::wstring& instance,
             path.targetInfo.refreshRate = {static_cast<UINT32>(VddTargetFrameRate()), 1};
             path.targetInfo.scanLineOrdering = DISPLAYCONFIG_SCANLINE_ORDERING_PROGRESSIVE;
           } else {
+            path.targetInfo.targetModeInfoIdx = DISPLAYCONFIG_PATH_TARGET_MODE_IDX_INVALID;
             if (physical != physical_topology.end()) {
               const auto& entry = physical->second;
               if (entry.refresh_rate.Numerator && entry.refresh_rate.Denominator) {
@@ -704,23 +713,15 @@ bool TryActivateIndependentVddPath(const std::wstring& instance,
         }
         request_paths.push_back(path);
       }
-      if (!request_paths.empty() && !request_modes.empty()) {
-        VddTopologyDiagnostic("compact paths=" + std::to_string(request_paths.size()) +
-                              " modes=" + std::to_string(request_modes.size()));
-        for (const auto& path : request_paths) {
-          VddTopologyDiagnostic("compact path flags=" + std::to_string(path.flags) +
-                                " src=" + std::to_string(path.flags & DISPLAYCONFIG_PATH_SUPPORT_VIRTUAL_MODE
-                                    ? path.sourceInfo.sourceModeInfoIdx : path.sourceInfo.modeInfoIdx) +
-                                " tgt=" + std::to_string(path.flags & DISPLAYCONFIG_PATH_SUPPORT_VIRTUAL_MODE
-                                    ? path.targetInfo.targetModeInfoIdx : path.targetInfo.modeInfoIdx) +
-                                " desk=" + std::to_string(path.targetInfo.desktopModeInfoIdx));
-        }
+      if (!physical_topology.empty() && !request_paths.empty() && !request_modes.empty()) {
         const auto result = SetDisplayConfig(
             static_cast<UINT32>(request_paths.size()), request_paths.data(),
             static_cast<UINT32>(request_modes.size()), request_modes.data(),
             SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_APPLY | SDC_VIRTUAL_MODE_AWARE);
-        VddTopologyDiagnostic("compact result=" + std::to_string(result));
-        if (result == ERROR_SUCCESS) return true;
+        if (result == ERROR_SUCCESS) {
+          if (PhysicalTopologyMatches(physical_topology)) return true;
+          LOG_WARN("VDD: compact topology changed the physical display timing, rejecting it");
+        }
       }
     }
   }
@@ -850,8 +851,7 @@ bool TryActivateIndependentVddPath(const std::wstring& instance,
   if (result == ERROR_BAD_CONFIGURATION || result == ERROR_INVALID_PARAMETER ||
       result == ERROR_GEN_FAILURE) {
     // Retry without the IDD refresh-rate hint while keeping the complete
-    // supplied topology. SDC_ALLOW_CHANGES is deliberately forbidden here
-    // because Windows may silently renegotiate a physical connector mode.
+    // supplied topology before considering the guarded compatibility fallback.
     for (auto& path : active_paths) {
       if (_wcsicmp(VddInstance(path.targetInfo).c_str(), instance.c_str()) != 0) continue;
       path.targetInfo.refreshRate = {};
@@ -859,6 +859,19 @@ bool TryActivateIndependentVddPath(const std::wstring& instance,
       break;
     }
     result = apply(0);
+    if (result == ERROR_BAD_CONFIGURATION || result == ERROR_INVALID_PARAMETER ||
+        result == ERROR_GEN_FAILURE) {
+      // Some IDD drivers reject the complete supplied table unless Windows is
+      // allowed to fill driver-owned fields. This fallback is safe only when
+      // the user's pre-create physical topology is unchanged afterwards.
+      if (!physical_topology.empty()) {
+        result = apply(SDC_ALLOW_CHANGES);
+        if (result == ERROR_SUCCESS && !PhysicalTopologyMatches(physical_topology)) {
+          LOG_WARN("VDD: SDC_ALLOW_CHANGES changed the physical display timing, rejecting it");
+          result = ERROR_INVALID_PARAMETER;
+        }
+      }
+    }
   }
   if (result != ERROR_SUCCESS) {
     LOG_WARN("VDD: independent topology rejected by SetDisplayConfig, error={}", result);
@@ -898,6 +911,10 @@ bool TryActivateIndependentVddPath(const std::wstring& instance,
   }
   if (!verified_vdd) {
     SetError(error, "vdd_independent_path_verify_failed");
+    return false;
+  }
+  if (!PhysicalTopologyMatches(physical_topology)) {
+    SetError(error, "vdd_physical_timing_verify_failed");
     return false;
   }
   LOG_INFO("VDD: independent topology verified, active_paths={}, physical_active={}",

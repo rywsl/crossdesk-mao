@@ -83,7 +83,7 @@ class DisplayTopologyRefreshTest(unittest.TestCase):
                            remote.index("char ack = 1"))
         self.assertIn("vdd_physical_topology_verify_failed", display)
 
-    def test_vdd_topology_never_allows_windows_to_change_physical_modes(self):
+    def test_vdd_topology_guards_allow_changes_by_physical_snapshot(self):
         display = (ROOT / "apps/desktop/src/platform/windows/virtual_display/vdd_display.cpp").read_text(
             encoding="utf8"
         )
@@ -91,8 +91,11 @@ class DisplayTopologyRefreshTest(unittest.TestCase):
             "bool ActivateIndependentVddPath"
         )]
         self.assertIn("SDC_USE_SUPPLIED_DISPLAY_CONFIG", activate)
-        self.assertIn("SDC_ALLOW_CHANGES is deliberately forbidden", activate)
-        self.assertNotIn("result = apply(SDC_ALLOW_CHANGES)", activate)
+        self.assertIn("result = apply(SDC_ALLOW_CHANGES)", activate)
+        self.assertEqual(activate.count("result = apply(SDC_ALLOW_CHANGES)"), 1)
+        self.assertIn("PhysicalTopologyMatches(physical_topology)", activate)
+        self.assertIn("vdd_physical_timing_verify_failed", activate)
+        self.assertIn("ERROR_INVALID_PARAMETER", activate)
 
     def test_vdd_topology_replays_current_physical_refresh_timing(self):
         display = (ROOT / "apps/desktop/src/platform/windows/virtual_display/vdd_display.cpp").read_text(
