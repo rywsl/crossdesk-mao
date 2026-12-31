@@ -174,17 +174,29 @@ class Placement {
       Cancel();
       return false;
     }
-    return Begin(root, monitor, display, shell, command);
+    return Begin(index_, root, monitor, display, shell, command, true);
+  }
+
+  bool MenuOnDisplay(int index, HWND root, HMONITOR monitor, RECT display, bool shell,
+                     shell_menu::App command = shell_menu::App::unknown) {
+    if (shell && command == shell_menu::App::unknown) {
+      Cancel();
+      return false;
+    }
+    return Begin(index, root, monitor, display, shell, command, false);
   }
 
  private:
   // Capture all pre-existing top-level handles, including hidden and minimized
   // ones, before invocation. Only a newly created, normal app window qualifies.
-  bool Begin(HWND root, HMONITOR monitor, RECT display, bool shell,
-             shell_menu::App command = shell_menu::App::unknown) {
+  bool Begin(int display_index, HWND root, HMONITOR monitor, RECT display, bool shell,
+             shell_menu::App command = shell_menu::App::unknown,
+             bool require_enabled = true) {
     Cancel();
-    if (!Enabled() || !root || !monitor || !IsWindowVisible(root)) return false;
+    if ((require_enabled && !Enabled()) || display_index < 0 || !root || !monitor ||
+        !IsWindowVisible(root)) return false;
     Observation o;
+    o.display_index = display_index;
     o.monitor = monitor;
     o.output.cbSize = sizeof(o.output);
     if (!GetMonitorInfoW(monitor, &o.output) || !EqualRect(&display, &o.output.rcMonitor) ||
@@ -227,7 +239,12 @@ class Placement {
 
  public:
   bool Open(HWND root, HMONITOR monitor, RECT display, const std::wstring& app_id) {
-    if (!Begin(root, monitor, display, true)) return false;
+    return OpenOnDisplay(index_, root, monitor, display, app_id);
+  }
+
+  bool OpenOnDisplay(int index, HWND root, HMONITOR monitor, RECT display,
+                     const std::wstring& app_id) {
+    if (!Begin(index, root, monitor, display, true, shell_menu::App::unknown, false)) return false;
     auto result = shell_launch::Open(root, monitor, app_id);
     if (!result.dispatched) {
       Cancel("dispatch_failed");
@@ -235,6 +252,12 @@ class Placement {
     }
     pending_->specific = true;
     pending_->app = std::move(result);
+    // A display-bound launch may use a short-lived broker that hands the
+    // window to an already running app process. Match the newly created
+    // window by its verified identity instead of pinning observation to the
+    // broker PID.
+    pending_->app.pid = 0;
+    pending_->app.created = {};
     return true;
   }
 
@@ -242,7 +265,7 @@ class Placement {
     if (!pending_) return;
     auto& o = *pending_;
     const auto now = GetTickCount64();
-    if (index != index_ || now >= o.deadline)
+    if (index != o.display_index || now >= o.deadline)
       return Cancel(o.queued ? "move_unconfirmed" : "expired");
     if (now < o.next) return;
     ScopedWindowsPhysicalCoordinates coordinates;
@@ -331,6 +354,7 @@ class Placement {
   }
 
   struct Observation {
+    int display_index = -1;
     HMONITOR monitor{};
     MONITORINFOEXW output{};
     DWORD source_thread{}, source_pid{};

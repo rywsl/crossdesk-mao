@@ -231,13 +231,17 @@ non-client gestures may not respond to window messages.
 
 On Windows, controls with the double-click class style receive the matching
 double-click message within the system distance and time thresholds. For a
-taskbar left click, the DLL first looks for an actionable button at that
-point on the selected output. If found, it rechecks the shell window,
-monitor, bounds, automation ID and runtime ID on release. On a virtual
-display, an application button can expose only a scroll pattern. The DLL
-resolves its Shell app ID through AppsFolder or verifies a running local
-executable in the same Windows logon. It requests one new instance with a
-monitor or position hint. Other actionable buttons use Invoke or Toggle.
+taskbar or Start-menu left click, the DLL first looks for an actionable button
+at that point on the selected output. If found, it rechecks the shell window,
+monitor, bounds, automation ID and runtime ID on release. This display-bound
+path is used for physical and virtual outputs alike. An application button
+can expose only a scroll pattern. The DLL resolves its Shell app ID through
+AppsFolder or verifies a running local executable in the same Windows logon.
+When a verified local image is available, it requests a fresh process with
+the selected monitor's work-area position, observes the new window and
+confirms its monitor. Packaged apps without a local image use
+AppUserModelId identity matching. Other actionable buttons use Invoke or
+Toggle.
 A failed virtual taskbar lookup cannot fall through to a second click.
 Windows decides whether to show Start. A single-instance app may activate
 a window it already owns.
@@ -261,12 +265,13 @@ window. If the app only adds a tab, the existing window stays where it was.
 After an asynchronous move, the log distinguishes a queued request from
 a confirmed position or an unconfirmed timeout.
 
-Placement skips existing windows, ambiguous matches and active drags.
-It prefers an unoccupied area of the virtual work area and never requests
-focus. A new click, control handoff, changed topology or timeout cancels
-the observation. A native app can show briefly at its own initial position
-or override placement. No global pointer action or display mode change is
-needed. The log records placement outcomes without app IDs or window titles.
+Placement skips existing windows, ambiguous matches and active drags. It
+prefers an unoccupied area of the selected display's work area and never
+requests focus. A new click, control handoff, changed topology or timeout
+cancels the observation. A native app can show briefly at its own initial
+position or override placement. No global pointer action or display mode
+change is needed. The log records placement outcomes without app IDs or
+window titles.
 
 For a WinUI or classic popup, the DLL searches the raw accessibility tree
 of the popup under the virtual pointer. It can expand nested menu items
@@ -303,6 +308,13 @@ secondary taskbar button, then create a same-process window and a child
 process from its context menu. Confirm each new window is visible in the
 virtual work area and the original window retains its bounds. End control
 and confirm the same virtual display remains viewable.
+
+Repeat the taskbar launch in the opposite order. Open the application on the
+virtual display first, select the physical display surface, and launch it
+from the physical taskbar. Confirm the new window is on the physical monitor
+and the virtual window remains in the virtual work area. Record applications
+that only expose a single existing window separately because Windows may
+activate that window instead of creating another instance.
 
 Repeat with the real desktop **Open in Terminal** command before and after
 a Terminal window exists. Check the projection and run the built

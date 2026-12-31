@@ -282,9 +282,14 @@ inline void DispatchImage(Result& result, const RECT& work, Create create) {
   RecordProcess(result, app.get());
 }
 
+inline bool PreferFreshProcess(bool display_bound, bool verified_image) {
+  return display_bound && verified_image;
+}
+
 // Shell extensions may require an STA. The caller can be a UI Automation MTA.
 // Do not hand COM objects or UIA-owned pointers across the apartment boundary.
-inline std::optional<Result> Lookup(const std::wstring& id, HWND root, HMONITOR monitor) {
+inline std::optional<Result> Lookup(const std::wstring& id, HWND root, HMONITOR monitor,
+                                    bool prefer_fresh_process = false) {
   const bool registered = ValidId(id);
   if (!registered && !ImageSyntax(id)) return {};
   DWORD owner = 0;
@@ -324,8 +329,16 @@ inline std::optional<Result> Lookup(const std::wstring& id, HWND root, HMONITOR 
         !IsWindowVisible(root) || !IsWindowEnabled(root) ||
         MonitorFromWindow(root, MONITOR_DEFAULTTONULL) != monitor ||
         !GetMonitorInfoW(monitor, &info)) return {};
-    if (pidl) DispatchItem(result, root, monitor, pidl.get(), ShellExecuteExW);
-    else DispatchImage(result, info.rcWork, CreateProcessW);
+    // A display-bound taskbar or Start-menu launch must not silently activate
+    // the app's existing window on another display. When a verified local
+    // image is available, start a fresh process first so the new window can be
+    // observed and placed on the requested monitor. Packaged apps without a
+    // local image retain the shell activation path and are verified by their
+    // AppUserModelId.
+    if (PreferFreshProcess(prefer_fresh_process, bool(image)))
+      DispatchImage(result, info.rcWork, CreateProcessW);
+    else if (pidl) DispatchItem(result, root, monitor, pidl.get(), ShellExecuteExW);
+    else if (image) DispatchImage(result, info.rcWork, CreateProcessW);
     return result;
   };
 
@@ -358,7 +371,8 @@ inline std::optional<Result> Resolve(const std::wstring& app_id) noexcept try {
 inline Result Open(HWND trusted_taskbar_or_start_root, HMONITOR monitor,
                    const std::wstring& app_id) noexcept try {
   if (!trusted_taskbar_or_start_root || !monitor) return {};
-  return detail::Lookup(app_id, trusted_taskbar_or_start_root, monitor).value_or(Result{});
+  return detail::Lookup(app_id, trusted_taskbar_or_start_root, monitor, true)
+      .value_or(Result{});
 } catch (...) {
   return {};
 }

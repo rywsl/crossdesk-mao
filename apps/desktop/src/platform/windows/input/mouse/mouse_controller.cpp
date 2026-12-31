@@ -350,6 +350,7 @@ struct PlatformMouseController::ClickState {
   std::optional<WindowTarget> last;
   Clock::time_point when{};
   unsigned button = 0;
+  int display_index = -1;
 
   void Cancel() {
     caption.Cancel();
@@ -360,6 +361,7 @@ struct PlatformMouseController::ClickState {
     anchor.reset();
     rejected = false;
     last.reset();
+    display_index = -1;
   }
 };
 
@@ -507,11 +509,12 @@ struct PlatformMouseController::WindowRoute {
                     (DisplayAction::IsPopup(target.root) &&
                      TaskbarAction::IsStartMenu(target.root));
                 return shell_launch &&
-                       placement.Open(target.root, target.monitor, target.bounds, id);
+                       placement.OpenOnDisplay(clicks->display_index, target.root, target.monitor,
+                                               target.bounds, id);
               },
               [&](shell_menu::App app) {
-                placement.Menu(target.root, target.monitor, target.bounds,
-                               BelongsToShell(target.root), app);
+                placement.MenuOnDisplay(clicks->display_index, target.root, target.monitor,
+                                        target.bounds, BelongsToShell(target.root), app);
               });
           if (clicks->rejected) placement.Cancel();
         }
@@ -668,6 +671,8 @@ int PlatformMouseController::SendMouseCommandForDisplay(RemoteAction remote_acti
     }
     display = display_info_list_[display_index];
   }
+  if (independent_pointer)
+    clicks_->display_index = display_index;
   if (independent_pointer)
     return SendSyntheticMouseCommand(remote_action, display);
   if (const auto held = independent_mouse_.pressed()) {

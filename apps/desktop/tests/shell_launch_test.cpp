@@ -48,6 +48,8 @@ int wmain(int argc, wchar_t** argv) {
       !detail::ValidId(L"Microsoft.Windows.Explorer") || !detail::ValidId(L"MSEdge") ||
       detail::ValidId(std::wstring(129, L'x')) ||
       !detail::ImageSyntax(L"C:\\Program Files\\Example\\binary.EXE")) return 1;
+  if (!detail::PreferFreshProcess(true, true) || detail::PreferFreshProcess(true, false) ||
+      detail::PreferFreshProcess(false, true)) return 14;
   for (const wchar_t* value : {L"", L"Appid: test", L"test --arguments",
        L"shell:AppsFolder\\test", L"https://example.org", L"\\\\server\\tool.exe",
        L"\\\\?\\C:\\dir\\tool.exe", L"C:app.exe", L"dir\\app.exe", L"..\\file.exe",

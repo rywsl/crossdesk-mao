@@ -215,6 +215,7 @@ class DisplayAction {
   // Only a false Begin permits ordinary window-message routing.
   bool Begin(HWND root, RECT display, POINT physical, bool virtual_apps = false) {
     virtual_apps_ = virtual_apps;
+    display_bound_ = true;
     Cancel();
     return Resolve(root, display, physical, [&](const Target& hit, const Action&) {
       return gesture_.Begin(hit);
@@ -244,7 +245,7 @@ class DisplayAction {
             IsStartMenu(root) && hit.menu_app == shell_menu::App::unknown &&
             !taskbar_detail::IsStableApplicationId(hit.automation_id))
           return false;
-        if (virtual_apps_ && pattern == Pattern::invoke && kind_ == Kind::popup)
+        if (display_bound_ && pattern == Pattern::invoke && kind_ == Kind::popup)
           observe(hit.menu_app);
         switch (pattern) {
           case Pattern::expand: return action.Expand();
@@ -410,7 +411,7 @@ class DisplayAction {
     int budget = 512;
     if (!Search(tree.Get(), hit, 0, budget, element) || !element) return false;
     Action action;
-    if (virtual_apps_ && !hover) {
+    if (display_bound_ && !hover) {
       BSTR raw_id = nullptr;
       if (SUCCEEDED(element->get_CurrentAutomationId(&raw_id)) && raw_id &&
           SysStringLen(raw_id) <= 32767) hit.automation_id.assign(raw_id, SysStringLen(raw_id));
@@ -437,10 +438,10 @@ class DisplayAction {
       hit.pattern = taskbar_detail::MenuPattern(expandable, action.invoke.Get() != nullptr,
                                                  action.toggle.Get() != nullptr,
                                                  action.select.Get() != nullptr);
-      if (virtual_apps_ && !hover && hit.pattern == Pattern::invoke)
+      if (display_bound_ && !hover && hit.pattern == Pattern::invoke)
         hit.menu_app = MenuApp(element.Get(), pid, hit.automation_id);
     }
-    if (virtual_apps_ && taskbar_detail::IsStableApplicationId(hit.automation_id) &&
+    if (display_bound_ && taskbar_detail::IsStableApplicationId(hit.automation_id) &&
         (kind_ == Kind::taskbar || (kind_ == Kind::popup && IsStartMenu(root) &&
                                     hit.menu_app == shell_menu::App::unknown))) {
       int provider = 0;
@@ -466,6 +467,7 @@ class DisplayAction {
 
   Kind kind_;
   bool virtual_apps_ = false;
+  bool display_bound_ = false;
   std::optional<Target> hover_;
   ULONGLONG hover_time_ = 0;
   taskbar_detail::Gesture gesture_;
