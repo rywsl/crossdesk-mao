@@ -190,7 +190,7 @@ inline bool InstalledPackage(const std::wstring& id) {
 
 // Resolve relative to AppsFolder, not the desktop namespace. Even a parsed
 // PIDL is insufficient without an exact registered AppUserModelID match.
-inline bool Registered(const std::wstring& id, LUID logon, Result& result,
+inline bool Registered(const std::wstring& id, Result& result,
                        AbsoluteId& pidl, Handle& image) {
   ComPtr<IShellItem> apps;
   ComPtr<IShellFolder> folder;
@@ -209,10 +209,15 @@ inline bool Registered(const std::wstring& id, LUID logon, Result& result,
   result.app_id = Property(item.Get(), PKEY_AppUserModel_ID);
   if (result.app_id != id) return false;
   const auto path = Property(item.Get(), PKEY_Link_TargetParsingPath);
-  // Never submit a shortcut's arguments. For a running classic app we can
-  // independently verify its image and launch that directly without arguments.
-  if (!Property(item.Get(), PKEY_Link_Arguments).empty())
-    return VerifyRunning(path, logon, result, image);
+  // Never submit a shortcut's arguments and never activate an already-running
+  // physical instance as a substitute for the selected display.  A shortcut
+  // with arguments is still safe to launch as its verified image without
+  // those arguments.  This gives the display-bound CreateProcess path a
+  // fresh PID and initial monitor position.
+  if (!Property(item.Get(), PKEY_Link_Arguments).empty()) {
+    image = LocalImage(path, result.image_path);
+    return bool(image);
+  }
   if (path.empty()) {
     // An absent link target is normal for a packaged app, but must not
     // allow an unresolvable classic shortcut to bypass local image checks.
@@ -307,7 +312,7 @@ inline std::optional<Result> Lookup(const std::wstring& id, HWND root, HMONITOR 
         return {};
       result.app_id = id;
     } else if (registered) {
-      if (!Registered(id, *logon, result, pidl, image)) return {};
+      if (!Registered(id, result, pidl, image)) return {};
     } else {
       if (!VerifyRunning(id, *logon, result, image)) return {};
       result.app_id = id;
