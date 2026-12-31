@@ -57,7 +57,7 @@ class DisplayTopologyRefreshTest(unittest.TestCase):
         self.assertIn("BuildCanonicalFromImpl(std::move(current))", refresh)
         self.assertIn("SwitchTo(next_monitor)", refresh)
 
-    def test_vdd_topology_replays_physical_paths_before_client_ack(self):
+    def test_vdd_topology_replays_physical_paths_from_interactive_client(self):
         display = (ROOT / "apps/desktop/src/platform/windows/virtual_display/vdd_display.cpp").read_text(
             encoding="utf8"
         )
@@ -66,8 +66,19 @@ class DisplayTopologyRefreshTest(unittest.TestCase):
         self.assertIn("DISPLAYCONFIG_PATH_CLONE_GROUP_INVALID", display)
         self.assertIn("SetDisplayConfig(", display)
         self.assertIn("active_paths.size()", display)
+        acquire = display[display.index("bool VddDisplay::Acquire") : display.index(
+            "bool VddDisplay::Create"
+        )]
         create = display[display.index("bool VddDisplay::Create") :]
-        self.assertLess(create.index("ActivateIndependentVddPath"), create.index("arrived(instance_)"))
+        self.assertIn("ActivateIndependentVddPath(instance_, settings.mode", acquire)
+        self.assertNotIn("ActivateIndependentVddPath", create)
+        self.assertIn("arrived(instance_)", create)
+        broker = (ROOT / "apps/desktop/src/platform/windows/virtual_display/vdd_broker.cpp").read_text(
+            encoding="utf8"
+        )
+        remote = broker[broker.index("bool VddDisplay::AcquireRemote") :]
+        self.assertLess(remote.index("ActivateIndependentVddPath(instance_, settings.mode"),
+                           remote.index("char ack = 1"))
         self.assertIn("vdd_physical_topology_verify_failed", display)
 
     def test_vdd_topology_never_allows_windows_to_change_physical_modes(self):

@@ -557,6 +557,9 @@ PhysicalTopologySnapshot CapturePhysicalTopology() {
           modes[target_index].infoType == DISPLAYCONFIG_MODE_INFO_TYPE_TARGET) {
         entry.has_target_mode = true;
         entry.target_mode = modes[target_index].targetMode;
+        if (!entry.refresh_rate.Numerator && entry.target_mode.targetVideoSignalInfo.vSyncFreq.Numerator &&
+            entry.target_mode.targetVideoSignalInfo.vSyncFreq.Denominator)
+          entry.refresh_rate = entry.target_mode.targetVideoSignalInfo.vSyncFreq;
       }
       DISPLAYCONFIG_SOURCE_DEVICE_NAME source{};
       source.header = {DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, sizeof(source),
@@ -722,10 +725,9 @@ bool TryActivateIndependentVddPath(const std::wstring& instance,
   LONG result = apply(0);
   if (result == ERROR_BAD_CONFIGURATION || result == ERROR_INVALID_PARAMETER ||
       result == ERROR_GEN_FAILURE) {
-    // Retry without the IDD refresh-rate hint, while keeping the complete
+    // Retry without the IDD refresh-rate hint while keeping the complete
     // supplied topology. SDC_ALLOW_CHANGES is deliberately forbidden here
-    // because Windows may silently renegotiate a physical connector mode and
-    // lower the user's monitor resolution while adding the virtual display.
+    // because Windows may silently renegotiate a physical connector mode.
     for (auto& path : active_paths) {
       if (_wcsicmp(VddInstance(path.targetInfo).c_str(), instance.c_str()) != 0) continue;
       path.targetInfo.refreshRate = {};
@@ -792,6 +794,14 @@ bool ActivateIndependentVddPath(const std::wstring& instance,
   }
   SetError(error, last_error.empty() ? "vdd_independent_path_failed" : last_error);
   return false;
+}
+
+bool ActivateIndependentVddPath(const std::wstring& instance, VirtualDisplayMode size,
+                                std::string* error) {
+  // CCD and GDI are session-sensitive. Capture the physical timing in the
+  // interactive caller, never in an elevated broker owner running under a
+  // different display context.
+  return ActivateIndependentVddPath(instance, CapturePhysicalTopology(), size, error);
 }
 
 namespace {
@@ -1201,16 +1211,20 @@ bool VddDisplay::Acquire(const VirtualDisplaySettings& settings, bool for_privac
     SetError(error, "cancelled");
     return false;
   }
-  return Create(settings, for_privacy, error, [&](const std::wstring&) {
+  if (!Create(settings, for_privacy, error, [&](const std::wstring&) {
     return WaitForTarget(for_privacy, cancelled);
-  });
+  })) return false;
+  if (!for_privacy && !ActivateIndependentVddPath(instance_, settings.mode, error)) {
+    Release(nullptr);
+    return false;
+  }
+  return true;
 }
 
 bool VddDisplay::Create(const VirtualDisplaySettings& settings, bool for_privacy, std::string* error,
                         const std::function<bool(const std::wstring&)>& arrived) {
   // The INF supports both Root\MttVDD and MttVDD. Use the software device
   // match so setup never leaves a root-enumerated monitor on the desktop.
-  const auto physical_topology = CapturePhysicalTopology();
   ScopedVddMode table(settings);
   DeviceCreation creation;
   if (!creation.ready) {
@@ -1240,17 +1254,9 @@ bool VddDisplay::Create(const VirtualDisplaySettings& settings, bool for_privacy
     return false;
   }
   instance_ = std::move(creation.instance);
-  // Make the headless output independent before the client acknowledges the
-  // broker callback. If CCD rejects the supplied topology, the broker must
-  // return that failure instead of handing MAO a lease that can never capture.
-  if (!for_privacy && !ActivateIndependentVddPath(instance_, physical_topology, settings.mode, error)) {
-    Release(nullptr);
-    return false;
-  }
-  // The privacy guard can activate an inactive target itself. A headless
-  // capturer needs a source on the desktop before it can start duplication.
-  // The independent-path helper above retries until CCD has published the
-  // target, so the callback is only acknowledged after the path is usable.
+  // The broker owner only creates the PnP device. The interactive caller
+  // activates its path after receiving the instance so physical timing is
+  // captured in the correct display session.
   if (!arrived(instance_)) {
     SetError(error, "vdd_monitor_not_attached");
     Release(nullptr);

@@ -10,7 +10,6 @@
 #include <sddl.h>
 #include <shellapi.h>
 
-#include <filesystem>
 #include <utility>
 
 #include "../executable_path.h"
@@ -315,6 +314,10 @@ bool VddDisplay::AcquireRemote(const VirtualDisplaySettings& settings, bool priv
   }
   instance_ = reply.instance;
   lease_ = std::exchange(pipe.value, INVALID_HANDLE_VALUE);
+  if (!privacy && !ActivateIndependentVddPath(instance_, settings.mode, error)) {
+    Release(nullptr);
+    return false;
+  }
   char ack = 1;
   if (!WaitForTarget(privacy, cancelled) ||
       !Transfer(lease_, event.value, true, &ack, 1, GetTickCount64() + 2000, &bytes, &code)) {

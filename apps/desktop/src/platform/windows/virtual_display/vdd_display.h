@@ -63,6 +63,11 @@ bool IsVddDisplayDevice(const std::wstring& device_name);
 bool IsVddDisplayTarget(const DISPLAYCONFIG_PATH_TARGET_INFO& target);
 bool ChooseVddDisplayMode(const std::wstring& device, VirtualDisplayMode requested,
                           VirtualDisplayMode* chosen);
+// Activate a newly-created VDD from the interactive desktop. The caller must
+// run this after a broker owner reports the PnP instance so physical timing is
+// captured in the user's display session.
+bool ActivateIndependentVddPath(const std::wstring& instance, VirtualDisplayMode size,
+                                std::string* error = nullptr);
 // The capture manager publishes the highest active controller demand.
 // The privacy guard receives the initial rate when its process starts.
 void SetVddTargetFrameRate(int fps);
