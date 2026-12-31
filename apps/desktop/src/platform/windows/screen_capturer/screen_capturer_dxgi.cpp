@@ -340,8 +340,8 @@ bool ScreenCapturerDxgi::CreateDuplicationForMonitor(int monitor_index) {
   // physical stream. Back off only this output, while allowing a different
   // selected output to proceed immediately.
   const auto now = std::chrono::steady_clock::now();
-  if (duplication_retry_monitor_ == monitor_index &&
-      now < duplication_retry_after_) {
+  const auto retry = duplication_retry_.find(monitor_index);
+  if (retry != duplication_retry_.end() && now < retry->second.retry_after) {
     return false;
   }
 
@@ -394,18 +394,18 @@ bool ScreenCapturerDxgi::CreateDuplicationForMonitor(int monitor_index) {
                                duplication_.GetAddressOf());
   if (FAILED(hr)) {
     LOG_ERROR("DXGI: DuplicateOutput failed, hr=0x{:08X}", static_cast<uint32_t>(hr));
-    duplication_retry_monitor_ = monitor_index;
-    duplication_failure_count_ = std::min<unsigned>(duplication_failure_count_ + 1, 5);
-    const auto delay = std::chrono::milliseconds(500u << duplication_failure_count_);
+    auto& retry = duplication_retry_[monitor_index];
+    retry.failures = std::min<unsigned>(retry.failures + 1, 5);
+    const auto delay = std::chrono::milliseconds(500u << retry.failures);
     const auto capped_delay = std::min(
         delay, std::chrono::duration_cast<std::chrono::milliseconds>(
                    std::chrono::seconds(16)));
-    duplication_retry_after_ = now + capped_delay;
+    retry.retry_after = now + capped_delay;
     LOG_WARN("DXGI: delaying duplication retry for monitor {} by {} ms (failure {})",
              monitor_index,
              std::chrono::duration_cast<std::chrono::milliseconds>(
-                 duplication_retry_after_ - now).count(),
-             duplication_failure_count_);
+                 retry.retry_after - now).count(),
+             retry.failures);
     if (hdr_white_scale_ > 0) {
       requested_fallback_ = ScreenCaptureMethod::Wgc;
     } else if (hr == DXGI_ERROR_UNSUPPORTED &&
@@ -416,9 +416,7 @@ bool ScreenCapturerDxgi::CreateDuplicationForMonitor(int monitor_index) {
     return false;
   }
 
-  duplication_retry_monitor_ = -1;
-  duplication_retry_after_ = {};
-  duplication_failure_count_ = 0;
+  duplication_retry_.erase(monitor_index);
 
   DXGI_OUTDUPL_DESC desc{};
   duplication_->GetDesc(&desc);

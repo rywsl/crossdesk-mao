@@ -148,9 +148,11 @@ class ScreenCapturerDxgi : public ScreenCapturer {
   // Do not rebuild the same DXGI duplication on every topology poll while
   // Windows is still converging. The backoff is per selected output and is
   // reset as soon as a duplication becomes usable.
-  std::chrono::steady_clock::time_point duplication_retry_after_{};
-  int duplication_retry_monitor_ = -1;
-  unsigned duplication_failure_count_ = 0;
+  struct DuplicationRetryState {
+    std::chrono::steady_clock::time_point retry_after{};
+    unsigned failures = 0;
+  };
+  std::map<int, DuplicationRetryState> duplication_retry_;
 
   unsigned char* nv12_frame_ = nullptr;
   int nv12_width_ = 0;
