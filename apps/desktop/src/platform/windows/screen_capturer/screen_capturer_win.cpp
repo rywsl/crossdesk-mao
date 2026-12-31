@@ -397,6 +397,18 @@ SecureDesktopServiceStatus ReadSecureDesktopServiceStatus() {
 }
 
 SecureDesktopServiceStatus QuerySecureDesktopServiceStatus() {
+  // The service pipe is only needed while the interactive desktop is not
+  // available.  Querying it on every normal-desktop poll creates a needless
+  // pipe_unavailable transition when the optional secure-desktop service is
+  // not installed or is still starting.  Probe the local desktop first so a
+  // healthy ordinary capture remains independent of the service lifecycle.
+  // A secure-desktop transition is handled by the next poll after the probe
+  // stops reporting the user desktop.
+  if (IsCurrentSessionUserDesktopActive()) {
+    SecureDesktopServiceStatus status;
+    status.OnUserDesktopObserved();
+    return status;
+  }
   auto status = ReadSecureDesktopServiceStatus();
   if (IsCurrentSessionUserDesktopActive()) status.OnUserDesktopObserved();
   return status;

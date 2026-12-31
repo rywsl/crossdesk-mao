@@ -246,5 +246,13 @@ int main() {
       "IsSecureDesktopInteractionRequired(runtime->local_interactive_stage_)");
   ok &= ExpectContains("screen_capturer_win.cpp", screen_capturer_cpp,
                        "const std::string& stage");
+  ok &= ExpectContains(
+      "screen_capturer_win.cpp", screen_capturer_cpp,
+      "if (IsCurrentSessionUserDesktopActive()) {\n"
+      "    SecureDesktopServiceStatus status;\n"
+      "    status.OnUserDesktopObserved();\n"
+      "    return status;\n"
+      "  }\n"
+      "  auto status = ReadSecureDesktopServiceStatus();");
   return ok ? 0 : 1;
 }
