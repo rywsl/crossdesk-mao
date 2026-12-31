@@ -103,6 +103,11 @@ class WindowsDesktop {
   std::string revision_;
   std::string topology_reasserted_revision_;
   int display_index_ = -1;
+  // Read-only MAO previews keep their own capture target.  It must not be
+  // exposed as an attached MCU surface, but it also must not be cleared on
+  // every 500ms preview request.  Keeping this separate from display_index_
+  // avoids the stop/switch/blank cycle that made virtual previews flicker.
+  int preview_index_ = -1;
   mutable std::mutex mutex_;
   std::condition_variable frame_ready_;
   std::vector<unsigned char> frame_;

@@ -363,6 +363,8 @@ bool WindowsDesktop::Select(const std::string& key) {
                                   [&](const auto& item) { return item.key == key; });
   if (found == displays_.end()) throw std::runtime_error("DISPLAY_NOT_FOUND");
   const auto index = static_cast<int>(std::distance(displays_.begin(), found));
+  // An attached MCU surface supersedes a read-only preview target.
+  preview_index_ = -1;
   if (display_index_ != index && mouse_) mouse_->SetVirtualLaunchDisplay(-1);
   if (display_index_ != index) ReleaseVirtualKeys();
   if (display_index_ != index && mouse_ &&
@@ -387,6 +389,7 @@ bool WindowsDesktop::Select(const std::string& key) {
 }
 
 void WindowsDesktop::RestoreDisplay(int index) {
+  preview_index_ = -1;
   if (display_index_ != index && mouse_) mouse_->SetVirtualLaunchDisplay(-1);
   if (display_index_ != index) ReleaseVirtualKeys();
   if (display_index_ != index && mouse_ &&
@@ -409,7 +412,8 @@ void WindowsDesktop::RestoreDisplay(int index) {
 
 void WindowsDesktop::OnFrame(unsigned char* data, int size, int width, int height,
                              const char*, const MiniRtcNativeVideoFrame* native_frame) {
-  if (display_index_ < 0 || width <= 0 || height <= 0 ||
+  const int target_index = preview_index_ >= 0 ? preview_index_ : display_index_;
+  if (target_index < 0 || width <= 0 || height <= 0 ||
       static_cast<std::size_t>(width) * static_cast<std::size_t>(height) > 16'777'216) return;
   const auto required = static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 3 / 2;
   std::vector<unsigned char> converted(static_cast<std::size_t>(width) * height * 4);
@@ -437,8 +441,9 @@ void WindowsDesktop::OnFrame(unsigned char* data, int size, int width, int heigh
 
 Json WindowsDesktop::Capture(int target_width, int target_height,
                              const CaptureBuffer* output) {
-  if (display_index_ < 0) throw std::runtime_error("DISPLAY_SELECTION_REQUIRED");
-  if (mouse_) mouse_->PollVirtualLaunch(display_index_);
+  const int target_index = preview_index_ >= 0 ? preview_index_ : display_index_;
+  if (target_index < 0) throw std::runtime_error("DISPLAY_SELECTION_REQUIRED");
+  if (display_index_ >= 0 && mouse_) mouse_->PollVirtualLaunch(display_index_);
   if (!running_) {
     if (capturer_->Start(true) != 0) throw std::runtime_error("SCREEN_CAPTURE_PERMISSION_REQUIRED");
     running_ = true;
@@ -447,7 +452,7 @@ Json WindowsDesktop::Capture(int target_width, int target_height,
     // only after the backend owns an output, then discard any frame emitted
     // during that short transition so the caller never receives another
     // display's pixels.
-    if (display_index_ >= 0 && capturer_->SwitchTo(display_index_) != 0) {
+    if (capturer_->SwitchTo(target_index) != 0) {
       capturer_->Stop();
       running_ = false;
       throw std::runtime_error("DISPLAY_UNAVAILABLE");
@@ -533,7 +538,22 @@ Json WindowsDesktop::Preview(const std::string& key) {
   const int expected_width = found->width;
   const int expected_height = found->height;
   try {
-    Select(key);
+    const int index = static_cast<int>(std::distance(displays_.begin(), found));
+    const int previous_preview = preview_index_;
+    preview_index_ = index;
+    // Keep a virtual-display capture warm across preview polls.  Switching a
+    // preview target still invalidates the old frame, while repeating the same
+    // request leaves the active frame intact.
+    if (running_ && previous_preview != index) {
+      if (capturer_->SwitchTo(index) != 0)
+        throw std::runtime_error("DISPLAY_UNAVAILABLE");
+      std::lock_guard lock(mutex_);
+      frame_.clear();
+      frame_width_ = 0;
+      frame_height_ = 0;
+      encoded_cache_ = {};
+      frame_ready_.notify_all();
+    }
     Json result;
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
     for (;;) {
@@ -554,7 +574,8 @@ Json WindowsDesktop::Preview(const std::string& key) {
         throw std::runtime_error("capture_display_mismatch");
       std::this_thread::sleep_for(std::chrono::milliseconds(50));
     }
-    RestoreDisplay(previous);
+    const bool preserve_preview = keep_capture && previous < 0;
+    if (!preserve_preview) RestoreDisplay(previous);
     // Preview is read-only and must not retain a DXGI duplication after the
     // request completes. A freshly created Host has no selected surface and
     // Capture() starts the backend only for this preview, so stop that
@@ -775,6 +796,7 @@ bool WindowsDesktop::ReleaseVirtualKeys() {
 }
 
 bool WindowsDesktop::Release() {
+  preview_index_ = -1;
   if (mouse_) mouse_->SetVirtualLaunchDisplay(-1);
   bool ok = ReleaseVirtualKeys();
   if (keyboard_) {
