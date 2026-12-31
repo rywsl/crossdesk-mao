@@ -1020,10 +1020,9 @@ bool ReassertHeadlessDisplayTopology(const std::wstring& instance,
   }
   if (!ValidDisplayMode(size)) size = ResolveVirtualDisplaySettings(false).mode;
   const auto physical_topology = CapturePhysicalTopology();
-  if (physical_topology.empty()) {
-    SetError(error, "vdd_physical_topology_unavailable");
-    return false;
-  }
+  // A fully headless session has no physical paths to replay. The managed VDD
+  // remains recoverable on its own, so let the activation helper preserve the
+  // active CCD paths it can observe instead of failing permanently here.
   return TryActivateIndependentVddPath(instance, physical_topology, size, error);
 }
 

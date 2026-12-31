@@ -124,6 +124,15 @@ class DisplayTopologyRefreshTest(unittest.TestCase):
         self.assertIn("QDC_ALL_PATHS | QDC_VIRTUAL_MODE_AWARE", overload)
         self.assertNotIn("FindVddDisplayDeviceName()", overload.split("return ReassertHeadlessDisplayTopology", 1)[0])
 
+    def test_vdd_reassert_does_not_require_a_physical_display(self):
+        display = (ROOT / "apps/desktop/src/platform/windows/virtual_display/vdd_display.cpp").read_text(
+            encoding="utf8"
+        )
+        reassert = display[display.index("bool ReassertHeadlessDisplayTopology(const std::wstring& instance") :
+                           display.index("bool ReassertHeadlessDisplayTopology(std::string* error)")]
+        self.assertNotIn("vdd_physical_topology_unavailable", reassert)
+        self.assertIn("TryActivateIndependentVddPath(instance, physical_topology, size, error)", reassert)
+
     def test_virtual_displays_are_classified_and_preview_waits_for_matching_frame(self):
         display = (ROOT / "apps/mao/display_desktop.cpp").read_text(encoding="utf8")
         self.assertIn("IsVddDisplayDevice", display)
