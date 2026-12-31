@@ -18,9 +18,14 @@ struct FakeRoute {
   struct Event { int target; MouseMessage message; int point; unsigned keys, button; int delta; };
   std::vector<Event> events;
   int hit = 0;
+  mutable int transient_misses = 0;
   int stale = 0;
   bool reject = false;
   std::optional<int> Hit(int) const {
+    if (transient_misses > 0) {
+      --transient_misses;
+      return std::nullopt;
+    }
     return hit ? std::optional<int>(hit) : std::nullopt;
   }
   bool Current(int target) const { return target && target != stale; }
@@ -87,6 +92,13 @@ bool CheckIndependentMouse() {
       !pointer.Dispatch(route, MouseMessage::down, 56, 2) ||
       pointer.Release(route, 7) != 7 || pointer.pressed() || pointer.clicked() ||
       route.events.back().message != MouseMessage::leave) return false;
+  // Activation retries one transient WindowFromPhysicalPoint miss without
+  // reusing a stale target or touching the physical pointer.
+  route.hit = 11;
+  route.transient_misses = 1;
+  if (!pointer.Dispatch(route, MouseMessage::down, 60) ||
+      pointer.clicked() != 11 || pointer.pressed() != 1u) return false;
+  if (!pointer.Dispatch(route, MouseMessage::up, 61) || pointer.pressed()) return false;
   return true;
 }
 

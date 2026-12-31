@@ -50,6 +50,15 @@ class IndependentMouse {
     }
     if (!pressed_) {
       auto hit = route.Hit(point);
+      // A window can briefly disappear from WindowFromPhysicalPoint while a
+      // popup is being created or the target thread is processing the prior
+      // move.  Retry activation events once against the same display point.
+      // This never falls back to the physical pointer and never reuses a stale
+      // target.  If the second probe also misses, the event remains explicitly
+      // unavailable and the caller can retry from the browser stream.
+      if (!hit && (down || message == MouseMessage::vertical ||
+                   message == MouseMessage::horizontal))
+        hit = route.Hit(point);
       if (hover_ && (!hit || !(*hit == *hover_))) Leave(route);
       hover_ = hit;
       hover_delivered_ = false;
