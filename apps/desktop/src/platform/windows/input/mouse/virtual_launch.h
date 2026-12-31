@@ -81,6 +81,15 @@ inline bool Matches(const Evidence& e) {
   return !e.shell_source && (e.same_thread || e.new_child);
 }
 
+// A launch observation may continue when its process handle is authoritative,
+// when the shell dispatch supplied an exact application identity, or when the
+// legacy uninterrupted-input proof is available.  Keeping this decision pure
+// makes the processless packaged-app case explicit and testable.
+inline bool CanObserveLaunch(bool has_process, bool specific_launch,
+                             bool uninterrupted) {
+  return has_process || specific_launch || uninterrupted;
+}
+
 inline std::optional<DWORD> LastInput() {
   LASTINPUTINFO input{sizeof(input)};
   if (!GetLastInputInfo(&input)) return {};
@@ -262,7 +271,7 @@ class Placement {
     // created window.  Requiring the old Explorer input interval here made
     // every processless package launch cancel before identity matching could
     // run, which left the new window on the physical display.
-    if (!o.app.pid && !o.specific && !o.Uninterrupted())
+    if (!CanObserveLaunch(o.app.pid != 0, o.specific, o.Uninterrupted()))
       return Cancel("input_changed");
     // Require a unique, stable candidate on two consecutive capture polls.
     // Never retry a move after a user or the app has repositioned the window.
@@ -290,7 +299,7 @@ class Placement {
     if (!id.Current() || !GetWindowRect(id.window, &last) || !EqualRect(&old, &last) ||
         IsRectEmpty(&dest) || !IsWindowVisible(id.window) || IsIconic(id.window))
       return Cancel("bounds_changed");
-    if (!o.app.pid && !o.specific && !o.Uninterrupted())
+    if (!CanObserveLaunch(o.app.pid != 0, o.specific, o.Uninterrupted()))
       return Cancel("input_changed");
     const auto queued = SetWindowPos(id.window, HWND_TOP, dest.left, dest.top,
                                      dest.right - dest.left, dest.bottom - dest.top,

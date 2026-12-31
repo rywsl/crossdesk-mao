@@ -204,6 +204,11 @@ int main(int argc, char** argv) {
   app.same_login = true;
   app.app_window = false;
   if (Matches(app)) return 12;
+  if (!CanObserveLaunch(false, true, false) ||
+      CanObserveLaunch(false, false, false) ||
+      !CanObserveLaunch(true, false, false) ||
+      !CanObserveLaunch(false, false, true))
+    return 43;
 
   const RECT work{-1920, 30, 0, 1080}, original{508, 360, 928, 600};
   const auto fitted = Destination(work, original, false);
