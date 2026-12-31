@@ -83,6 +83,7 @@ interface Session {
   connection: AbortController;
   displayBatch?: boolean;
   mode: string;
+  displayIndex: number;
   desiredControl: boolean;
   audioEnabled?: boolean;
   recoveryEnabled: boolean;
@@ -614,6 +615,7 @@ export class Sessions {
         connecting: true,
         connection: controller,
         mode,
+        displayIndex: display,
         desiredControl: initialControl,
         recoveryEnabled: false,
         recoveryAttempts: 3,
@@ -942,6 +944,11 @@ export class Sessions {
       if (!args.snapshot_id.startsWith(prefix)) throw new Failure("STALE_UI_SNAPSHOT");
       args.snapshot_id = args.snapshot_id.slice(prefix.length);
     }
+    // Native desktop automation must inherit the same display selected for
+    // this session. Otherwise ShellExecute/CreateProcess uses the physical
+    // pointer monitor even while the session is viewing a virtual display.
+    if (args.operation === "launch" || args.operation === "open_url")
+      args.display_index = s.displayIndex;
     const result = await s.native.request("desktop", args, 7000, signal);
     if (result.snapshot_id) result.snapshot_id = `${s.id}_${result.snapshot_id}`;
     return result;
@@ -989,7 +996,9 @@ export class Sessions {
     if (s.displayBatch) throw new Failure("BUSY");
     this.checkUnlock(s);
     if (s.unlock && this.unlockPending(s.unlock)) throw new Failure("UNLOCK_PENDING");
-    return s.native.request("display", { index });
+    const result = await s.native.request("display", { index });
+    s.displayIndex = index;
+    return result;
   }
   async disconnect(id: string) {
     id = this.replacements.get(id) ?? id;

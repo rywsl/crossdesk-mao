@@ -17,6 +17,36 @@ namespace {
 using nlohmann::json;
 using Microsoft::WRL::ComPtr;
 using Bstr = std::unique_ptr<OLECHAR, decltype(&SysFreeString)>;
+
+struct MonitorLookup {
+  int wanted = -1;
+  int seen = 0;
+  HMONITOR result = nullptr;
+};
+
+BOOL CALLBACK FindMonitor(HMONITOR monitor, HDC, LPRECT, LPARAM data) {
+  auto& lookup = *reinterpret_cast<MonitorLookup*>(data);
+  if (lookup.wanted >= 0 && lookup.seen++ == lookup.wanted) {
+    lookup.result = monitor;
+    return FALSE;
+  }
+  return TRUE;
+}
+
+HMONITOR MonitorForDisplayIndex(int display_index) {
+  if (display_index < 0) return nullptr;
+  MonitorLookup lookup{display_index};
+  EnumDisplayMonitors(nullptr, nullptr, FindMonitor, reinterpret_cast<LPARAM>(&lookup));
+  return lookup.result;
+}
+
+MONITORINFO MonitorWorkArea(HMONITOR monitor) {
+  MONITORINFO info{sizeof(info)};
+  if (!monitor || !GetMonitorInfoW(monitor, &info))
+    throw std::runtime_error("DISPLAY_UNAVAILABLE");
+  return info;
+}
+
 std::string Utf8(BSTR value) {
   if (!value) return {};
   const int length = std::min<int>(int(SysStringLen(value)), 256);
@@ -240,18 +270,53 @@ DesktopSnapshot DesktopTree(int pid, int limit, int depth) {
   }
   return WindowTree(window, limit, depth);
 }
-nlohmann::json DesktopLaunch(const std::string& application) {
+nlohmann::json DesktopLaunch(const std::string& application, int display_index) {
   const auto path = Wide(application);
   if (path.size() < 7 || path[1] != L':' || (path[2] != L'\\' && path[2] != L'/') ||
       _wcsicmp(path.c_str() + path.size() - 4, L".exe") != 0 || GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES)
     throw std::invalid_argument("APPLICATION_UNAVAILABLE");
-  if (reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", path.c_str(), nullptr, nullptr, SW_SHOWNORMAL)) <= 32)
+  if (display_index < 0) {
+    if (reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", path.c_str(), nullptr, nullptr,
+                                                SW_SHOWNORMAL)) <= 32)
+      throw std::runtime_error("UI_ACTION_FAILED");
+    return {{"accepted", true}};
+  }
+  const auto monitor = MonitorForDisplayIndex(display_index);
+  const auto area = MonitorWorkArea(monitor);
+  STARTUPINFOW startup{sizeof(startup)};
+  startup.dwFlags = STARTF_USESHOWWINDOW | STARTF_USEPOSITION;
+  startup.wShowWindow = SW_SHOWNORMAL;
+  startup.dwX = static_cast<DWORD>(area.rcWork.left);
+  startup.dwY = static_cast<DWORD>(area.rcWork.top);
+  PROCESS_INFORMATION process{};
+  auto command = L"\"" + path + L"\"";
+  const auto directory = path.substr(0, path.find_last_of(L"\\/") + 1);
+  if (!CreateProcessW(path.c_str(), command.data(), nullptr, nullptr, FALSE, 0, nullptr,
+                      directory.c_str(), &startup, &process))
     throw std::runtime_error("UI_ACTION_FAILED");
-  return {{"accepted", true}};
+  CloseHandle(process.hThread);
+  const auto pid = process.dwProcessId;
+  CloseHandle(process.hProcess);
+  return {{"accepted", true}, {"display_index", display_index}, {"pid", pid}};
 }
-nlohmann::json DesktopOpenUrl(const std::string& url) {
-  if (reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", Wide(url).c_str(), nullptr, nullptr, SW_SHOWNORMAL)) <= 32)
-    throw std::runtime_error("UI_ACTION_FAILED");
-  return {{"accepted", true}};
+nlohmann::json DesktopOpenUrl(const std::string& url, int display_index) {
+  const auto value = Wide(url);
+  if (display_index < 0) {
+    if (reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", value.c_str(), nullptr, nullptr,
+                                                SW_SHOWNORMAL)) <= 32)
+      throw std::runtime_error("UI_ACTION_FAILED");
+    return {{"accepted", true}};
+  }
+  SHELLEXECUTEINFOW request{sizeof(request)};
+  request.fMask = SEE_MASK_HMONITOR | SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC |
+                 SEE_MASK_FLAG_NO_UI;
+  request.hMonitor = MonitorForDisplayIndex(display_index);
+  MonitorWorkArea(static_cast<HMONITOR>(request.hMonitor));
+  request.lpVerb = L"open";
+  request.lpFile = value.c_str();
+  request.nShow = SW_SHOWNORMAL;
+  if (!ShellExecuteExW(&request)) throw std::runtime_error("UI_ACTION_FAILED");
+  if (request.hProcess) CloseHandle(request.hProcess);
+  return {{"accepted", true}, {"display_index", display_index}};
 }
 } // namespace crossdesk

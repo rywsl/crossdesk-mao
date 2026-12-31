@@ -69,8 +69,14 @@ struct Evidence {
 inline bool Matches(const Evidence& e) {
   if (e.existed || !e.same_login || !e.app_window || e.user_moving) return false;
   if (e.has_process) return e.exact_process;
-  if (!e.uninterrupted) return false;
+  // ShellExecuteEx may successfully activate a registered packaged app while
+  // returning no process handle.  A processless shell launch is still safe to
+  // attribute when the window is genuinely new and its AppUserModelId or
+  // verified image matches the requested application.  The pre-launch window
+  // snapshot above rejects activation of an existing physical window, while
+  // the identity check prevents an unrelated Explorer child from being moved.
   if (e.specific_launch) return e.matching_app;
+  if (!e.uninterrupted) return false;
   // Explorer services many unrelated launches. Its children are not evidence.
   return !e.shell_source && (e.same_thread || e.new_child);
 }

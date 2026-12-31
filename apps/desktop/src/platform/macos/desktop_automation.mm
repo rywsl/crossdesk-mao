@@ -231,7 +231,7 @@ DesktopSnapshot DesktopWindows() {
     return result;
   }
 }
-nlohmann::json DesktopLaunch(const std::string& application) {
+nlohmann::json DesktopLaunch(const std::string& application, int) {
   @autoreleasepool {
     NSString* value = [NSString stringWithUTF8String:application.c_str()];
     NSURL* url = [value hasPrefix:@"/"] ? [NSURL fileURLWithPath:value] :
@@ -242,7 +242,7 @@ nlohmann::json DesktopLaunch(const std::string& application) {
     return {{"accepted", true}, {"state", "requested"}};
   }
 }
-nlohmann::json DesktopOpenUrl(const std::string& value) {
+nlohmann::json DesktopOpenUrl(const std::string& value, int) {
   @autoreleasepool {
     NSURL* url = [NSURL URLWithString:[NSString stringWithUTF8String:value.c_str()]];
     if (!url || ![NSWorkspace.sharedWorkspace openURL:url]) throw std::runtime_error("UI_ACTION_FAILED");

@@ -37,8 +37,8 @@ struct DesktopSnapshot {
 nlohmann::json DesktopCapabilities();
 DesktopSnapshot DesktopWindows();
 DesktopSnapshot DesktopTree(int pid, int limit, int depth);
-nlohmann::json DesktopLaunch(const std::string& application);
-nlohmann::json DesktopOpenUrl(const std::string& url);
+nlohmann::json DesktopLaunch(const std::string& application, int display_index = -1);
+nlohmann::json DesktopOpenUrl(const std::string& url, int display_index = -1);
 std::string DesktopText(std::string text, size_t limit = 256);
 class DesktopAutomation {
  public:

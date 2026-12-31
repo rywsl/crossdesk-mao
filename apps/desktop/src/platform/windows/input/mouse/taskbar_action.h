@@ -2,6 +2,7 @@
 #pragma once
 
 #include "shell_menu.h"
+#include "shell_launch.h"
 
 #include <cstdint>
 #include <iterator>
@@ -19,6 +20,17 @@ inline constexpr auto kPrefixSize = std::size(kAppPrefix) - 1;
 inline bool IsAppButton(const std::wstring& id) {
   return id.size() > kPrefixSize && id.rfind(kAppPrefix, 0) == 0;
 }
+
+// StartMenuExperienceHost exposes the same AppUserModelID without the
+// taskbar's ``Appid: `` decoration.  Shell menu command ids are deliberately
+// excluded because invoking those through the direct application launcher
+// would lose their command context.
+#ifdef _WIN32
+inline bool IsStableApplicationId(const std::wstring& id) {
+  return !id.empty() && !shell_menu::NumericId(id) && shell_launch::detail::ValidId(
+      IsAppButton(id) ? id.substr(kPrefixSize) : id);
+}
+#endif
 
 inline Pattern MenuPattern(bool expandable, bool invoke, bool toggle, bool select) {
   if (expandable) return Pattern::expand;
@@ -170,6 +182,34 @@ class DisplayAction {
            GetWindowThreadProcessId(root, &pid) && shell && shell == pid;
   }
 
+  // Windows 11's Start menu is hosted by StartMenuExperienceHost rather than
+  // Explorer.  Its app items are popup controls, so an unresolved Invoke
+  // would otherwise let the shell choose the physical pointer's monitor.
+  // Identify that host only for the launch gate.  Ordinary application menus
+  // keep their normal event routing.
+  static bool IsStartMenu(HWND root) {
+    if (!root || !IsPopup(root)) return false;
+    const auto is_host = [](HWND window) {
+      DWORD pid = 0;
+      if (!window || !GetWindowThreadProcessId(window, &pid) || !pid) return false;
+      HANDLE raw = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+      if (!raw) return false;
+      struct Close {
+        void operator()(HANDLE value) const { CloseHandle(value); }
+      };
+      std::unique_ptr<void, Close> process(raw);
+      wchar_t path[32768]{};
+      DWORD size = ARRAYSIZE(path);
+      if (!QueryFullProcessImageNameW(process.get(), 0, path, &size) || !size) return false;
+      std::wstring image(path, size);
+      const auto slash = image.find_last_of(L"\\/");
+      if (slash != image.npos) image.erase(0, slash + 1);
+      return _wcsicmp(image.c_str(), L"StartMenuExperienceHost.exe") == 0;
+    };
+    if (is_host(root)) return true;
+    return is_host(GetWindow(root, GW_OWNER));
+  }
+
   // Caller supplies the authorized monitor's full physical-pixel rectangle,
   // the hit root and the original screen-space left-down point.
   // Only a false Begin permits ordinary window-message routing.
@@ -188,8 +228,22 @@ class DisplayAction {
     auto gesture = std::exchange(gesture_, {});
     return Resolve(root, display, physical, [&](const Target& hit, const Action& action) {
       return gesture.Finish(hit, [&](Pattern pattern) {
-        if (pattern == Pattern::launch)
-          return launch(hit.automation_id.substr(taskbar_detail::kPrefixSize));
+        if (pattern == Pattern::launch) {
+          // Taskbar and Start-menu items use the same AppUserModelID
+          // identity, but the shell exposes the taskbar form with an
+          // ``Appid: `` prefix.  Always hand the normalized identity to the
+          // display-bound launcher.  The launcher performs the final
+          // registration and image verification, so an unknown automation
+          // id cannot fall back to Explorer's physical-screen Invoke path.
+          const auto app_id = taskbar_detail::IsAppButton(hit.automation_id)
+              ? hit.automation_id.substr(taskbar_detail::kPrefixSize)
+              : hit.automation_id;
+          return !app_id.empty() && launch(app_id);
+        }
+        if (virtual_apps_ && pattern == Pattern::invoke && kind_ == Kind::popup &&
+            IsStartMenu(root) && hit.menu_app == shell_menu::App::unknown &&
+            !taskbar_detail::IsStableApplicationId(hit.automation_id))
+          return false;
         if (virtual_apps_ && pattern == Pattern::invoke && kind_ == Kind::popup)
           observe(hit.menu_app);
         switch (pattern) {
@@ -386,8 +440,9 @@ class DisplayAction {
       if (virtual_apps_ && !hover && hit.pattern == Pattern::invoke)
         hit.menu_app = MenuApp(element.Get(), pid, hit.automation_id);
     }
-    if (kind_ == Kind::taskbar && virtual_apps_ &&
-        taskbar_detail::IsAppButton(hit.automation_id)) {
+    if (virtual_apps_ && taskbar_detail::IsStableApplicationId(hit.automation_id) &&
+        (kind_ == Kind::taskbar || (kind_ == Kind::popup && IsStartMenu(root) &&
+                                    hit.menu_app == shell_menu::App::unknown))) {
       int provider = 0;
       if (FAILED(element->get_CurrentProcessId(&provider)) || static_cast<DWORD>(provider) != pid)
         return false;

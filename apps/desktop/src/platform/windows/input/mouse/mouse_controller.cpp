@@ -481,6 +481,7 @@ struct PlatformMouseController::WindowRoute {
   bool Post(const WindowTarget& target, MouseMessage action, POINT position,
             unsigned pressed, unsigned button, int delta) const {
     if (!Current(target) || !PtInRect(&target.bounds, position)) return false;
+    const bool popup = target.popup;
     if (clicks && clicks->caption_owned) {
       // The caption owns this pair. Even a failed move must not deliver a
       // stray release to a window underneath or start the system move loop.
@@ -502,7 +503,10 @@ struct PlatformMouseController::WindowRoute {
           auto& placement = clicks->placement;
           clicks->rejected = !pending.Finish(target.root, target.bounds, position,
               [&](const std::wstring& id) {
-                return TaskbarAction::IsTaskbar(target.root) &&
+                const bool shell_launch = TaskbarAction::IsTaskbar(target.root) ||
+                    (DisplayAction::IsPopup(target.root) &&
+                     TaskbarAction::IsStartMenu(target.root));
+                return shell_launch &&
                        placement.Open(target.root, target.monitor, target.bounds, id);
               },
               [&](shell_menu::App app) {
@@ -520,7 +524,6 @@ struct PlatformMouseController::WindowRoute {
       }
     }
     if (clicks && display) {
-      const bool popup = target.popup;
       if (action == MouseMessage::leave) clicks->menu.ClearHover();
       if (popup && action == MouseMessage::move && !pressed)
         clicks->menu.Hover(target.root, target.bounds, position);

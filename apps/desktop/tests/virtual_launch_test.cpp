@@ -179,6 +179,9 @@ int main(int argc, char** argv) {
   if (!Matches(app)) return 5;
   app.specific_launch = true;
   if (Matches(app)) return 6;
+  app.uninterrupted = false;
+  app.matching_app = true;
+  if (!Matches(app)) return 42;  // Processless packaged shell launch is valid when identity is exact.
   app.has_process = app.exact_process = true;
   if (!Matches(app)) return 7;
   app.existed = true;
@@ -187,12 +190,13 @@ int main(int argc, char** argv) {
   app.matching_app = true;
   if (Matches(app)) return 9;  // Same app cannot override a PID or birth-time mismatch.
   app.has_process = false;
-  if (!Matches(app)) return 20;
+  if (!Matches(app)) return 20;  // Exact new processless shell identity remains valid.
   app.uninterrupted = false;
-  if (Matches(app)) return 21;
   app.specific_launch = false;
-  if (Matches(app)) return 22;
+  app.matching_app = false;
+  if (Matches(app)) return 21;
   app.uninterrupted = true;
+  if (!Matches(app)) return 22;
   app.user_moving = true;
   if (Matches(app)) return 10;
   app.user_moving = app.same_login = false;
