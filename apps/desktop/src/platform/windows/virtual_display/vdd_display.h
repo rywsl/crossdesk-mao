@@ -16,6 +16,7 @@
 #include <functional>
 #include <mutex>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "virtual_display_policy.h"
@@ -63,6 +64,18 @@ bool IsVddDisplayDevice(const std::wstring& device_name);
 bool IsVddDisplayTarget(const DISPLAYCONFIG_PATH_TARGET_INFO& target);
 bool ChooseVddDisplayMode(const std::wstring& device, VirtualDisplayMode requested,
                           VirtualDisplayMode* chosen);
+struct PhysicalTopologyEntry {
+  bool active = false;
+  DISPLAYCONFIG_RATIONAL refresh_rate{};
+  DISPLAYCONFIG_SCANLINE_ORDERING scan_line_ordering = DISPLAYCONFIG_SCANLINE_ORDERING_UNSPECIFIED;
+  bool has_target_mode = false;
+  DISPLAYCONFIG_TARGET_MODE target_mode{};
+};
+using PhysicalTopologySnapshot = std::unordered_map<std::string, PhysicalTopologyEntry>;
+PhysicalTopologySnapshot CapturePhysicalTopology();
+bool ActivateIndependentVddPath(const std::wstring& instance,
+                                const PhysicalTopologySnapshot& physical_topology,
+                                VirtualDisplayMode size, std::string* error = nullptr);
 // Activate a newly-created VDD from the interactive desktop. The caller must
 // run this after a broker owner reports the PnP instance so physical timing is
 // captured in the user's display session.

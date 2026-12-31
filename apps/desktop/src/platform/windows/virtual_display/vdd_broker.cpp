@@ -278,6 +278,11 @@ bool VddDisplay::AcquireRemote(const VirtualDisplaySettings& settings, bool priv
       return false;
     }
   }
+  // Capture the user's physical timing before the owner creates the PnP node.
+  // The owner can run elevated or in a service session where CCD/GDI reports
+  // a different target timing for the same connector.
+  const auto physical_topology = privacy ? PhysicalTopologySnapshot{}
+                                         : CapturePhysicalTopology();
   Request request{DWORD(settings.mode.width), DWORD(settings.mode.height),
                   settings.viewport_modes, settings.recent_modes};
   const DWORD request_size = request.recent_modes.front().width ? sizeof(request) :
@@ -314,7 +319,7 @@ bool VddDisplay::AcquireRemote(const VirtualDisplaySettings& settings, bool priv
   }
   instance_ = reply.instance;
   lease_ = std::exchange(pipe.value, INVALID_HANDLE_VALUE);
-  if (!privacy && !ActivateIndependentVddPath(instance_, settings.mode, error)) {
+  if (!privacy && !ActivateIndependentVddPath(instance_, physical_topology, settings.mode, error)) {
     Release(nullptr);
     return false;
   }

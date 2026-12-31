@@ -14,6 +14,8 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
 #include <iterator>
 #include <optional>
 #include <mutex>
@@ -31,6 +33,17 @@ namespace {
 
 std::atomic<int> target_frame_rate{60};
 constexpr wchar_t kCrossDeskKey[] = L"SOFTWARE\\CrossDesk";
+
+void VddTopologyDiagnostic(const std::string& message) {
+  static std::mutex lock;
+  std::lock_guard<std::mutex> guard(lock);
+  wchar_t temporary[MAX_PATH]{};
+  const DWORD length = GetTempPathW(MAX_PATH, temporary);
+  if (!length || length >= MAX_PATH) return;
+  std::ofstream output(std::filesystem::path(temporary) / L"crossdesk-vdd-topology.log", std::ios::app);
+  if (!output) return;
+  output << GetCurrentProcessId() << ' ' << GetTickCount64() << ' ' << message << '\n';
+}
 
 std::string Narrow(const std::wstring& value) {
   if (value.empty()) return {};
@@ -525,16 +538,6 @@ bool ReadWindowsDisplayConfig(UINT32 flags, std::vector<DISPLAYCONFIG_PATH_INFO>
 
 bool IsVddDisplayTarget(const DISPLAYCONFIG_PATH_TARGET_INFO& target);
 
-struct PhysicalTopologyEntry {
-  bool active = false;
-  DISPLAYCONFIG_RATIONAL refresh_rate{};
-  DISPLAYCONFIG_SCANLINE_ORDERING scan_line_ordering = DISPLAYCONFIG_SCANLINE_ORDERING_UNSPECIFIED;
-  bool has_target_mode = false;
-  DISPLAYCONFIG_TARGET_MODE target_mode{};
-};
-
-using PhysicalTopologySnapshot = std::unordered_map<std::string, PhysicalTopologyEntry>;
-
 std::string TopologyTargetKey(const DISPLAYCONFIG_PATH_TARGET_INFO& target) {
   return std::to_string(target.adapterId.HighPart) + ":" +
          std::to_string(target.adapterId.LowPart) + ":" + std::to_string(target.id);
@@ -599,6 +602,127 @@ bool TryActivateIndependentVddPath(const std::wstring& instance,
                                 paths, modes)) {
     SetError(error, "vdd_topology_query_failed");
     return false;
+  }
+  // The complete QDC mode table can contain stale inactive entries that make
+  // SetDisplayConfig reject an otherwise valid independent VDD path. Build a
+  // compact active-only table in the interactive session. Physical target
+  // modes are retained with their captured timing, while the VDD target gets
+  // a source-only path and its requested refresh hint.
+  {
+    std::vector<DISPLAYCONFIG_PATH_INFO> queried_paths;
+    std::vector<DISPLAYCONFIG_MODE_INFO> queried_modes;
+    if (ReadWindowsDisplayConfig(QDC_ALL_PATHS | QDC_VIRTUAL_MODE_AWARE,
+                                 queried_paths, queried_modes)) {
+      std::vector<DISPLAYCONFIG_PATH_INFO> request_paths;
+      std::vector<DISPLAYCONFIG_MODE_INFO> request_modes;
+      std::unordered_map<std::string, UINT32> remapped;
+      const auto mode_key = [](const DISPLAYCONFIG_PATH_INFO& path, UINT32 index,
+                               DISPLAYCONFIG_MODE_INFO_TYPE type) {
+        return std::to_string(path.sourceInfo.adapterId.HighPart) + ":" +
+               std::to_string(path.sourceInfo.adapterId.LowPart) + ":" +
+               std::to_string(path.sourceInfo.id) + ":" + std::to_string(index) + ":" +
+               std::to_string(type);
+      };
+      const auto add_mode = [&](const DISPLAYCONFIG_PATH_INFO& path, UINT32 index,
+                                DISPLAYCONFIG_MODE_INFO_TYPE type,
+                                const DISPLAYCONFIG_MODE_INFO* replacement) -> UINT32 {
+        if (!replacement && (index == DISPLAYCONFIG_PATH_SOURCE_MODE_IDX_INVALID ||
+                             index >= queried_modes.size() || queried_modes[index].infoType != type))
+          return DISPLAYCONFIG_PATH_SOURCE_MODE_IDX_INVALID;
+        const auto key = mode_key(path, index, type);
+        if (!replacement) {
+          const auto found = remapped.find(key);
+          if (found != remapped.end()) return found->second;
+        }
+        DISPLAYCONFIG_MODE_INFO mode = replacement ? *replacement : queried_modes[index];
+        mode.infoType = type;
+        if (type == DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE) {
+          mode.id = path.sourceInfo.id;
+          mode.adapterId = path.sourceInfo.adapterId;
+        } else if (type == DISPLAYCONFIG_MODE_INFO_TYPE_TARGET) {
+          mode.id = path.targetInfo.id;
+          mode.adapterId = path.targetInfo.adapterId;
+        }
+        const auto result = static_cast<UINT32>(request_modes.size());
+        request_modes.push_back(mode);
+        if (!replacement) remapped.emplace(key, result);
+        return result;
+      };
+      LONG request_left = 0;
+      for (auto path : queried_paths) {
+        const auto vdd = VddInstance(path.targetInfo);
+        const bool is_target = !_wcsicmp(vdd.c_str(), instance.c_str());
+        const auto physical = physical_topology.find(TopologyTargetKey(path.targetInfo));
+        if (!is_target && (physical == physical_topology.end() || !physical->second.active)) continue;
+        path.flags |= DISPLAYCONFIG_PATH_ACTIVE;
+        const UINT32 queried_source = (path.flags & DISPLAYCONFIG_PATH_SUPPORT_VIRTUAL_MODE)
+            ? path.sourceInfo.sourceModeInfoIdx : path.sourceInfo.modeInfoIdx;
+        UINT32 source_index = DISPLAYCONFIG_PATH_SOURCE_MODE_IDX_INVALID;
+        if (is_target) {
+          DISPLAYCONFIG_MODE_INFO source{};
+          source.infoType = DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE;
+          source.sourceMode.width = size.width;
+          source.sourceMode.height = size.height;
+          source.sourceMode.pixelFormat = DISPLAYCONFIG_PIXELFORMAT_32BPP;
+          source_index = add_mode(path, queried_source, DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE, &source);
+          if (source_index == DISPLAYCONFIG_PATH_SOURCE_MODE_IDX_INVALID) continue;
+          request_modes[source_index].sourceMode.position = {request_left, 0};
+        } else {
+          source_index = add_mode(path, queried_source, DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE, nullptr);
+          if (source_index == DISPLAYCONFIG_PATH_SOURCE_MODE_IDX_INVALID) continue;
+          const auto& source = request_modes[source_index].sourceMode;
+          const auto right = static_cast<long long>(source.position.x) + source.width;
+          if (right > request_left && right <= LONG_MAX) request_left = static_cast<LONG>(right);
+        }
+        if (path.flags & DISPLAYCONFIG_PATH_SUPPORT_VIRTUAL_MODE) {
+          path.sourceInfo.sourceModeInfoIdx = source_index;
+          path.targetInfo.desktopModeInfoIdx = DISPLAYCONFIG_PATH_DESKTOP_IMAGE_IDX_INVALID;
+          if (is_target) {
+            path.sourceInfo.cloneGroupId = DISPLAYCONFIG_PATH_CLONE_GROUP_INVALID;
+            path.targetInfo.targetModeInfoIdx = DISPLAYCONFIG_PATH_TARGET_MODE_IDX_INVALID;
+            path.targetInfo.refreshRate = {static_cast<UINT32>(VddTargetFrameRate()), 1};
+            path.targetInfo.scanLineOrdering = DISPLAYCONFIG_SCANLINE_ORDERING_PROGRESSIVE;
+          } else {
+            if (physical != physical_topology.end()) {
+              const auto& entry = physical->second;
+              if (entry.refresh_rate.Numerator && entry.refresh_rate.Denominator) {
+                path.targetInfo.refreshRate = entry.refresh_rate;
+                path.targetInfo.scanLineOrdering = entry.scan_line_ordering;
+              }
+            }
+          }
+        } else {
+          path.sourceInfo.modeInfoIdx = source_index;
+          if (is_target) {
+            path.targetInfo.modeInfoIdx = DISPLAYCONFIG_PATH_MODE_IDX_INVALID;
+          } else {
+            const auto target_index = add_mode(path, path.targetInfo.modeInfoIdx,
+                                               DISPLAYCONFIG_MODE_INFO_TYPE_TARGET, nullptr);
+            if (target_index == DISPLAYCONFIG_PATH_SOURCE_MODE_IDX_INVALID) continue;
+            path.targetInfo.modeInfoIdx = target_index;
+          }
+        }
+        request_paths.push_back(path);
+      }
+      if (!request_paths.empty() && !request_modes.empty()) {
+        VddTopologyDiagnostic("compact paths=" + std::to_string(request_paths.size()) +
+                              " modes=" + std::to_string(request_modes.size()));
+        for (const auto& path : request_paths) {
+          VddTopologyDiagnostic("compact path flags=" + std::to_string(path.flags) +
+                                " src=" + std::to_string(path.flags & DISPLAYCONFIG_PATH_SUPPORT_VIRTUAL_MODE
+                                    ? path.sourceInfo.sourceModeInfoIdx : path.sourceInfo.modeInfoIdx) +
+                                " tgt=" + std::to_string(path.flags & DISPLAYCONFIG_PATH_SUPPORT_VIRTUAL_MODE
+                                    ? path.targetInfo.targetModeInfoIdx : path.targetInfo.modeInfoIdx) +
+                                " desk=" + std::to_string(path.targetInfo.desktopModeInfoIdx));
+        }
+        const auto result = SetDisplayConfig(
+            static_cast<UINT32>(request_paths.size()), request_paths.data(),
+            static_cast<UINT32>(request_modes.size()), request_modes.data(),
+            SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_APPLY | SDC_VIRTUAL_MODE_AWARE);
+        VddTopologyDiagnostic("compact result=" + std::to_string(result));
+        if (result == ERROR_SUCCESS) return true;
+      }
+    }
   }
   LONG virtual_left = 0;
   for (const auto& path : paths) {
@@ -1211,10 +1335,15 @@ bool VddDisplay::Acquire(const VirtualDisplaySettings& settings, bool for_privac
     SetError(error, "cancelled");
     return false;
   }
+  // Capture the user's physical topology before the VDD PnP node appears.
+  // Querying after Create() lets the new target leak into the snapshot and
+  // makes the complete independent layout fail with ERROR_INVALID_PARAMETER.
+  const auto physical_topology = for_privacy ? PhysicalTopologySnapshot{}
+                                             : CapturePhysicalTopology();
   if (!Create(settings, for_privacy, error, [&](const std::wstring&) {
     return WaitForTarget(for_privacy, cancelled);
   })) return false;
-  if (!for_privacy && !ActivateIndependentVddPath(instance_, settings.mode, error)) {
+  if (!for_privacy && !ActivateIndependentVddPath(instance_, physical_topology, settings.mode, error)) {
     Release(nullptr);
     return false;
   }

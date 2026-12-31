@@ -70,14 +70,16 @@ class DisplayTopologyRefreshTest(unittest.TestCase):
             "bool VddDisplay::Create"
         )]
         create = display[display.index("bool VddDisplay::Create") :]
-        self.assertIn("ActivateIndependentVddPath(instance_, settings.mode", acquire)
+        self.assertIn("const auto physical_topology", acquire)
+        self.assertIn("ActivateIndependentVddPath(instance_, physical_topology, settings.mode", acquire)
         self.assertNotIn("ActivateIndependentVddPath", create)
         self.assertIn("arrived(instance_)", create)
         broker = (ROOT / "apps/desktop/src/platform/windows/virtual_display/vdd_broker.cpp").read_text(
             encoding="utf8"
         )
         remote = broker[broker.index("bool VddDisplay::AcquireRemote") :]
-        self.assertLess(remote.index("ActivateIndependentVddPath(instance_, settings.mode"),
+        self.assertIn("const auto physical_topology", remote)
+        self.assertLess(remote.index("ActivateIndependentVddPath(instance_, physical_topology, settings.mode"),
                            remote.index("char ack = 1"))
         self.assertIn("vdd_physical_topology_verify_failed", display)
 
@@ -96,7 +98,7 @@ class DisplayTopologyRefreshTest(unittest.TestCase):
         display = (ROOT / "apps/desktop/src/platform/windows/virtual_display/vdd_display.cpp").read_text(
             encoding="utf8"
         )
-        snapshot = display[display.index("struct PhysicalTopologyEntry") : display.index(
+        snapshot = display[display.index("PhysicalTopologySnapshot CapturePhysicalTopology") : display.index(
             "bool TryActivateIndependentVddPath"
         )]
         activate = display[display.index("bool TryActivateIndependentVddPath") : display.index(
