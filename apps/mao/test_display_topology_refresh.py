@@ -165,8 +165,13 @@ class DisplayTopologyRefreshTest(unittest.TestCase):
 
     def test_virtual_preview_keeps_capture_warm_and_close_fences_capture(self):
         display = (ROOT / "apps/mao/display_desktop.cpp").read_text(encoding="utf8")
+        header = (ROOT / "apps/mao/display_desktop.h").read_text(encoding="utf8")
         preview = display[display.index("Json WindowsDesktop::Preview") : display.index("bool WindowsDesktop::CreateVirtualDisplay")]
         destroy = display[display.index("bool WindowsDesktop::DestroyVirtualDisplay") :]
+        self.assertIn("int preview_index_ = -1;", header)
+        self.assertIn("preview_index_ = index", preview)
+        self.assertIn("const bool preserve_preview = keep_capture && previous < 0;", preview)
+        self.assertIn("if (!preserve_preview) RestoreDisplay(previous);", preview)
         self.assertIn("const bool keep_capture = virtual_display_.active();", preview)
         self.assertIn("!keep_capture", preview)
         self.assertIn("if (running_)", destroy)
