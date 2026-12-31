@@ -107,6 +107,23 @@ class DisplayTopologyRefreshTest(unittest.TestCase):
         self.assertIn("bool ReassertHeadlessDisplayTopology(const std::wstring& instance", display)
         self.assertIn("ReassertHeadlessDisplayTopology(instance_, error)", display)
 
+    def test_vdd_reassert_resolves_inactive_pnp_identity_without_active_only_lookup(self):
+        display = (ROOT / "apps/desktop/src/platform/windows/virtual_display/vdd_display.cpp").read_text(
+            encoding="utf8"
+        )
+        sources = display[display.index("std::vector<std::wstring> VddSources") : display.index(
+            "// Waits until |predicate| holds"
+        )]
+        self.assertIn("bool include_inactive = false", sources)
+        self.assertIn("include_inactive ? QDC_ALL_PATHS : QDC_ONLY_ACTIVE_PATHS", sources)
+        instance = display[display.index("std::wstring IndependentVddInstance") : display.index(
+            "bool ApplyVddMode"
+        )]
+        self.assertIn("QDC_ALL_PATHS | QDC_VIRTUAL_MODE_AWARE", instance)
+        overload = display[display.index("bool ReassertHeadlessDisplayTopology(std::string* error)") :]
+        self.assertIn("QDC_ALL_PATHS | QDC_VIRTUAL_MODE_AWARE", overload)
+        self.assertNotIn("FindVddDisplayDeviceName()", overload.split("return ReassertHeadlessDisplayTopology", 1)[0])
+
     def test_virtual_displays_are_classified_and_preview_waits_for_matching_frame(self):
         display = (ROOT / "apps/mao/display_desktop.cpp").read_text(encoding="utf8")
         self.assertIn("IsVddDisplayDevice", display)

@@ -92,11 +92,14 @@ bool IsVddAdapter(const DISPLAY_DEVICEW& adapter) {
           _wcsnicmp(adapter.DeviceID, L"ROOT\\DISPLAY\\", 13) == 0);
 }
 
-std::vector<std::wstring> VddSources(const wchar_t* expected = nullptr) {
+std::vector<std::wstring> VddSources(const wchar_t* expected = nullptr,
+                                     bool include_inactive = false) {
   std::vector<std::wstring> sources;
   std::vector<DISPLAYCONFIG_PATH_INFO> paths;
   std::vector<DISPLAYCONFIG_MODE_INFO> modes;
-  if (ReadWindowsDisplayConfig(QDC_ONLY_ACTIVE_PATHS | QDC_VIRTUAL_MODE_AWARE, paths, modes)) {
+  const UINT32 query_flags = (include_inactive ? QDC_ALL_PATHS : QDC_ONLY_ACTIVE_PATHS) |
+      QDC_VIRTUAL_MODE_AWARE;
+  if (ReadWindowsDisplayConfig(query_flags, paths, modes)) {
     // Enumerating the primary output first is not a stable connector order.
     if (expected) std::sort(paths.begin(), paths.end(), [](const auto& a, const auto& b) {
       return a.targetInfo.id < b.targetInfo.id;
@@ -106,7 +109,8 @@ std::vector<std::wstring> VddSources(const wchar_t* expected = nullptr) {
       // whether its path belongs to the active desktop.  Treating that
       // transitional target as attached makes the broker return before GDI,
       // DXGI and the desktop compositor can capture it.
-      if (!(path.flags & DISPLAYCONFIG_PATH_ACTIVE) || !path.targetInfo.targetAvailable)
+      if ((!include_inactive && !(path.flags & DISPLAYCONFIG_PATH_ACTIVE)) ||
+          !path.targetInfo.targetAvailable)
         continue;
       const auto instance = VddInstance(path.targetInfo);
       if (instance.empty() || (expected && _wcsicmp(instance.c_str(), expected))) continue;
@@ -884,7 +888,10 @@ std::wstring IndependentVddInstance(const std::wstring& device,
   if (device.empty()) return {};
   std::vector<DISPLAYCONFIG_PATH_INFO> paths;
   std::vector<DISPLAYCONFIG_MODE_INFO> modes;
-  if (!ReadWindowsDisplayConfig(QDC_ONLY_ACTIVE_PATHS | QDC_VIRTUAL_MODE_AWARE, paths, modes))
+  // A physical hotplug can leave the managed VDD path temporarily inactive
+  // while its source name and PnP identity remain valid. Resolve the identity
+  // from every CCD path so topology recovery can reactivate that same target.
+  if (!ReadWindowsDisplayConfig(QDC_ALL_PATHS | QDC_VIRTUAL_MODE_AWARE, paths, modes))
     return {};
   std::wstring instance;
   for (const auto& path : paths) {
@@ -1021,8 +1028,23 @@ bool ReassertHeadlessDisplayTopology(const std::wstring& instance,
 }
 
 bool ReassertHeadlessDisplayTopology(std::string* error) {
-  const auto device = FindVddDisplayDeviceName();
-  const auto instance = IndependentVddInstance(device, nullptr);
+  // Do not resolve the managed target through the active-only GDI source list.
+  // During a hotplug transition the VDD may be inactive even though its PnP
+  // instance is still present in CCD and can be reactivated.
+  std::vector<DISPLAYCONFIG_PATH_INFO> paths;
+  std::vector<DISPLAYCONFIG_MODE_INFO> modes;
+  if (!ReadWindowsDisplayConfig(QDC_ALL_PATHS | QDC_VIRTUAL_MODE_AWARE, paths, modes)) {
+    SetError(error, "vdd_topology_query_failed");
+    return false;
+  }
+  std::wstring instance;
+  for (const auto& path : paths) {
+    const auto candidate = VddInstance(path.targetInfo);
+    if (!_wcsicmp(candidate.c_str(), kVddHeadlessInstance)) {
+      instance = candidate;
+      break;
+    }
+  }
   return ReassertHeadlessDisplayTopology(instance, error);
 }
 
