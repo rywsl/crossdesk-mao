@@ -256,7 +256,14 @@ class Placement {
       return;
     }
     if (WaitForSingleObject(o.source.get(), 0) != WAIT_TIMEOUT) return Cancel("source_exited");
-    if (!o.app.pid && !o.Uninterrupted()) return Cancel("input_changed");
+    // A packaged shell activation can legitimately return without a process
+    // handle.  In that case `specific` is set by Open() and Consider() will
+    // still require an exact AppUserModelId or image identity on a newly
+    // created window.  Requiring the old Explorer input interval here made
+    // every processless package launch cancel before identity matching could
+    // run, which left the new window on the physical display.
+    if (!o.app.pid && !o.specific && !o.Uninterrupted())
+      return Cancel("input_changed");
     // Require a unique, stable candidate on two consecutive capture polls.
     // Never retry a move after a user or the app has repositioned the window.
     const auto previous = o.candidate;
@@ -283,7 +290,8 @@ class Placement {
     if (!id.Current() || !GetWindowRect(id.window, &last) || !EqualRect(&old, &last) ||
         IsRectEmpty(&dest) || !IsWindowVisible(id.window) || IsIconic(id.window))
       return Cancel("bounds_changed");
-    if (!o.app.pid && !o.Uninterrupted()) return Cancel("input_changed");
+    if (!o.app.pid && !o.specific && !o.Uninterrupted())
+      return Cancel("input_changed");
     const auto queued = SetWindowPos(id.window, HWND_TOP, dest.left, dest.top,
                                      dest.right - dest.left, dest.bottom - dest.top,
                                      SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS);
