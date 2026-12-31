@@ -14,6 +14,7 @@
 
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <functional>
 #include <memory>
@@ -142,6 +143,14 @@ class ScreenCapturerDxgi : public ScreenCapturer {
   int switch_result_ = 0;
   std::atomic<bool> switch_timed_out_{false};
   std::atomic<bool> discard_pending_{false};
+
+  // A topology transition can leave one output temporarily unavailable.
+  // Do not rebuild the same DXGI duplication on every topology poll while
+  // Windows is still converging. The backoff is per selected output and is
+  // reset as soon as a duplication becomes usable.
+  std::chrono::steady_clock::time_point duplication_retry_after_{};
+  int duplication_retry_monitor_ = -1;
+  unsigned duplication_failure_count_ = 0;
 
   unsigned char* nv12_frame_ = nullptr;
   int nv12_width_ = 0;
