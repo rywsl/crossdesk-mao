@@ -26,7 +26,7 @@ the system `rundll32.exe`, so the package has no session-helper executable.
 The C ABI is intentionally small. `mao_computer_use_runtime_create` accepts a trusted JSON
 bind object, `mao_computer_use_runtime_request` accepts one bounded JSON operation, and
 `mao_computer_use_runtime_free_response` plus `mao_computer_use_runtime_destroy` release library-owned
-memory. The ABI never exposes HWND, PID, process titles or window selection.
+memory. No reply exposes HWND, PID, process titles or a window inventory.
 
 When the bind response advertises `captureBgrx32: true`, the parent can call
 `mao_computer_use_runtime_capture_bgrx32` for bounded Web projections. Supply
@@ -71,7 +71,7 @@ The local Windows build keeps the combined DLL and MCU link archives under
 `build/mao/release/windows-amd64`. Reuse those verified artifacts rather than
 recompiling them when iterating on MAO-only changes.
 
-Build the MAO component separately from the desktop GUI. The target links the fork's existing CrossDesk wire implementation. It does not require Slint, a public directory, a listener or a saved profile. Windows, macOS and Linux use the existing CrossDesk screen-capture and input backends through a GUI-free host adapter. The MAO host exposes display-scoped capabilities. It never selects or authorizes an application window.
+Build the MAO component separately from the desktop GUI. The target links the fork's existing CrossDesk wire implementation. It does not require Slint, a public directory, a listener or a saved profile. Windows, macOS and Linux use the existing CrossDesk screen-capture and input backends through a GUI-free host adapter. Display bindings always remain display-scoped. Windows also supports a separate, local, read-only binding to a single authorized application window.
 
 ```sh
 xmake f --CROSSDESK_BUILD_DESKTOP=n --CROSSDESK_BUILD_CLI=n --CROSSDESK_BUILD_MAO=y
@@ -80,9 +80,9 @@ xmake build mao-host-test
 xmake build mao-window-fixture
 ```
 
-The legacy window adapter test is retained only for the `MAO_TEST_WINDOW`
-compatibility fixture. It is not the production display capability and is not
-packaged or used by MAO Web. Run it on an idle desktop because it compares
+Place the release host beside the test host so the verification script checks
+its separate read-only binding before testing the legacy `MAO_TEST_WINDOW`
+input adapter. Only the test build accepts fixture input. Run on an idle desktop because it compares
 pointer, clipboard sequence and foreground window before and after the test.
 
 ```sh
@@ -191,7 +191,7 @@ path only and does not represent a public S3/COS upload.
 
 Only use this build as a child of a trusted, user-authorized parent. It trusts the inherited pipes. It cannot authenticate an arbitrary parent, obtain OS privileges, switch the authorized target or manage enrollment. The MAO Web page owns the sharing indicator and revoke action. No credentials are required by the child.
 
-Exchange one JSON object per line. Bind once with protocol `mao.crossdesk.local/1`, an opaque session identifier, a target reference, and allowed writer roles. The Windows release host rejects caller-supplied window identity and returns `mode: "display_inventory"`, `targetScope: "display"`, `windowTargets: false`, an opaque `displayRevision`, and a bounded display list. Each entry contains only its opaque `key`, label, physical or virtual kind, primary marker, and geometry. Managed VDD outputs use their CrossDesk target identity for the key, so a Windows `DISPLAYn` renumber during a physical hotplug does not recreate the virtual surface. `list_displays` returns the same inventory and revision. `create_virtual_display` accepts bounded `width` and `height` values on Windows, creates a session-owned CrossDesk virtual display, and returns the refreshed inventory. `destroy_virtual_display` accepts a matching virtual display key and revision, releases the VDD owned by this Host session, and returns the refreshed inventory. Physical displays cannot be destroyed through this operation. `preview_display` accepts a display key and matching revision, returns read-only BGRX32 pixels with `mode: "display_preview"` and `readonly: true`, and never grants an input writer. MAO Web polls this preview about every 500 ms for a dynamic read-only view. During a physical hotplug, the Host reasserts an inactive but still-owned VDD path from its PnP identity before publishing a laptop-only inventory. `select_display` or `attach_display` accepts the same key and revision, then returns `mode: "watch"` for the selected display. The parent never supplies or receives an HWND, PID, process title, or window inventory. Stopping and resuming desktop control are handled by the MAO Web page. The legacy window fixture source is test-only and is never packaged for distribution. Each subsequent request carries session, target and epoch. Capture returns display pixels in top-down BGRX32 and a frame number. A preview is not an authorization to send input.
+Exchange one JSON object per line. Bind once with protocol `mao.crossdesk.local/1`, an opaque session identifier, a target reference, and allowed writer roles. The default Windows display bind rejects caller-supplied window identity and returns `mode: "display_inventory"`, `targetScope: "display"`, `windowTargets: false`, an opaque `displayRevision`, and a bounded display list. Each entry contains only its opaque `key`, label, physical or virtual kind, primary marker, and geometry. Managed VDD outputs use their CrossDesk target identity for the key, so a Windows `DISPLAYn` renumber during a physical hotplug does not recreate the virtual surface. `list_displays` returns the same inventory and revision. `create_virtual_display` accepts bounded `width` and `height` values on Windows, creates a session-owned CrossDesk virtual display, and returns the refreshed inventory. `destroy_virtual_display` accepts a matching virtual display key and revision, releases the VDD owned by this Host session, and returns the refreshed inventory. Physical displays cannot be destroyed through this operation. `preview_display` accepts a display key and matching revision, returns read-only BGRX32 pixels with `mode: "display_preview"` and `readonly: true`, and never grants an input writer. MAO Web polls this preview about every 500 ms for a dynamic read-only view. During a physical hotplug, the Host reasserts an inactive but still-owned VDD path from its PnP identity before publishing a laptop-only inventory. `select_display` or `attach_display` accepts the same key and revision, then returns `mode: "watch"` for the selected display. In display mode the parent never supplies or receives an HWND, PID, process title, or window inventory. Stopping and resuming desktop control are handled by the MAO Web page. The legacy window fixture source is test-only and is never packaged for distribution. Each subsequent request carries session, target and epoch. Capture returns display pixels in top-down BGRX32 and a frame number. A preview is not an authorization to send input.
 
 The shared library accepts `pause` on the inventory handle after a read-only preview,
 even when no display is selected. This releases the warm capture backend before
@@ -350,9 +350,26 @@ fail closed with `application_provider_unavailable`.
 
 Grant one writer against a fresh frame. The grant changes epoch and requires a fresh capture before input. Number heartbeat and input commands consecutively from one. Input contains a CrossDesk RemoteAction packet with normalized coordinates, a virtual key or committed text. A delivery acknowledgement does not certify an application effect. Pause drops the writer and releases held input before returning. Expiration after five seconds also releases input. Revoke ends the process. The parent must not retry an uncertain input and must not auto-resume after a disconnect.
 
-The host checks the original process, UI thread and a per-host window property on each operation. Losing the property invalidates the target even when Windows reuses its handle in the same thread. A per-session Windows kernel object reserves the actual window for one host. A second host targeting it receives `window_in_use`, even under another Machine alias. Share the first host connection for additional viewers. After it exits, a new binding starts in watch mode. A malicious application in the same user context is outside this guarantee.
+### Read-only capture of a Windows application
+
+The Windows library and pipe host accept an explicit private bind from the
+trusted local parent after it authorizes a specific window. Supply the usual
+`op: "bind"`, protocol, session and target plus `targetScope: "window"`,
+`readonly: true`, optional `structure: true` and a `window` object containing
+the numeric `hwnd`, numeric `pid` and `created` as the exact decimal process
+creation FILETIME string. Never accept the identity from Web, relay or agents.
+The DLL's first request repeats the identical bind. Only visible, non-minimized,
+same-session top-level client windows compatible with PrintWindow are supported.
+Protected or GPU-rendered windows can yield unavailable or blank content.
+Coordinates use physical client pixels and the thread DPI context is restored.
+The host supports JSON `capture`, `pause` (epoch fence) and `revoke` only.
+There is no display fallback, retarget, writer grant, input or application broker.
+
+The host checks the original process, UI thread and a per-host window property on each capture. Losing the property invalidates the target even when Windows reuses its handle in the same thread. A per-session Windows kernel object reserves the actual window for one host. A second host targeting it receives `window_in_use`, even under another Machine alias. Share the first host connection for additional viewers. After it exits, a new binding starts in watch mode. A malicious application in the same user context is outside this guarantee.
 
 With agent sharing authorized, an explicit capture request with `structure: true` includes up to 256 visible, in-bounds child controls. The response contains a coarse role, client bounds and enabled flag. The collector skips password edits and reads no captions, values or handles into the response. The authorized pixel stream can still contain private content. A control rectangle alone grants no input authority.
+
+### Windows fixture input (test builds only)
 
 For a reviewed application configuration recipe, also request `checkboxes: true`. Eligible native Windows auto-checkboxes then report `role: "checkbox"` and a boolean `checked` state. The host only reads direct children in the original process and UI thread. Ordinary captures omit this state.
 

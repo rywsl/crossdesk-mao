@@ -29,7 +29,8 @@ from fetch_mcu_runtime import normalize_digest, verify_manifest
 ROOT = Path(__file__).resolve().parents[2]
 SOURCES = [
     "LICENSE", "apps/mao/README.md", "apps/mao/host.cpp", "apps/mao/application_provider.h", "apps/mao/consent.h",
-    "apps/mao/session.h", "apps/mao/window.h", "apps/mao/display_desktop.h", "apps/mao/display_desktop.cpp", "apps/mao/posix_desktop.cpp",
+    "apps/mao/session.h", "apps/mao/window.h", "apps/mao/window_capture.h", "apps/mao/capture_buffer.h",
+    "apps/mao/display_desktop.h", "apps/mao/display_desktop.cpp", "apps/mao/posix_desktop.cpp",
     "apps/mao/posix_desktop.h", "apps/mao/window_fixture.cpp", "apps/mao/verify.py",
     "apps/mao/verify_web_selection.py",
     "apps/mao/stage_release.py", "apps/mao/release_verify.py",

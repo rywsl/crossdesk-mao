@@ -4,6 +4,7 @@
 #include "capture_buffer.h"
 #if defined(_WIN32)
 #include "display_desktop.h"
+#include "window_capture.h"
 #include "../desktop/src/platform/windows/virtual_display/vdd_owner.h"
 #else
 #include "posix_desktop.h"
@@ -86,6 +87,12 @@ Json Inventory(const crossdesk::mao::WindowsDesktop& desktop) {
 
 struct Core {
   explicit Core(Json bind) : bind_(std::move(bind)), session_(bind_) {
+#if defined(_WIN32)
+    if (bind_.value("targetScope", "display") == "window") {
+      window_ = std::make_unique<crossdesk::mao::WindowCapture>(bind_);
+      return;
+    }
+#endif
     Require(bind_.value("targetScope", "display") == "display", "display_scope_required");
     Require(!bind_.contains("window") && !bind_.contains("selection"),
             "display_selection_unsupported");
@@ -94,6 +101,13 @@ struct Core {
   Json Request(const Json& request, const CaptureBuffer* output = nullptr) {
     std::lock_guard<std::mutex> guard(lock_);
     if (session_.revoked()) return ErrorObject("session_revoked");
+#if defined(_WIN32)
+    if (window_) {
+      Require(!output, "capture_format_invalid");
+      if (request.value("op", "") == "bind") Require(request == bind_, "binding_changed");
+      return Base(window_->Request(session_, request));
+    }
+#endif
     if (session_.Expire(Clock::now())) Release();
     const auto op = request.value("op", "");
     // Mirror the pipe adapter handshake for FFI callers. Native handles stay
@@ -286,6 +300,7 @@ struct Core {
   Session session_;
 #if defined(_WIN32)
   std::unique_ptr<crossdesk::mao::WindowsDesktop> desktop_;
+  std::unique_ptr<crossdesk::mao::WindowCapture> window_;
 #else
   std::unique_ptr<crossdesk::mao::PosixDesktop> desktop_;
 #endif

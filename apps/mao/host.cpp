@@ -6,6 +6,7 @@
 #endif
 #if defined(_WIN32) && !defined(MAO_TEST_WINDOW)
 #include "display_desktop.h"
+#include "window_capture.h"
 #endif
 #include <functional>
 #include <memory>
@@ -303,6 +304,27 @@ static Json DisplayInventory(const WindowsDesktop& desktop) {
   return displays;
 }
 
+static int RunWindowCapture(const Json& config) {
+  Session session(config);
+  WindowCapture capture(config);
+  Json msg = config;
+  do {
+    Json reply;
+    try {
+      reply = capture.Request(session, msg);
+      reply["ok"] = true;
+    } catch (const std::runtime_error& error) {
+      reply = {{"ok", false}, {"error", error.what()}};
+    } catch (...) {
+      reply = {{"ok", false}, {"error", "invalid_request"}};
+    }
+    reply["epoch"] = session.epoch();
+    reply["writer"] = session.writer();
+    std::cout << reply.dump() << std::endl;
+  } while (std::cout && !session.revoked() && Read(msg));
+  return 0;
+}
+
 static int RunDisplayHost() {
   Require(GetFileType(GetStdHandle(STD_INPUT_HANDLE)) == FILE_TYPE_PIPE &&
               GetFileType(GetStdHandle(STD_OUTPUT_HANDLE)) == FILE_TYPE_PIPE,
@@ -311,6 +333,8 @@ static int RunDisplayHost() {
   SetProcessDPIAware();
   Json config;
   Require(Read(config) && config.value("op", "") == "bind", "binding_required");
+  if (config.value("targetScope", "display") == "window") return RunWindowCapture(config);
+  Require(config.value("targetScope", "display") == "display", "display_scope_required");
   Require(!config.contains("window") && !config.contains("selection"),
           "display_selection_unsupported");
   Session session(config);

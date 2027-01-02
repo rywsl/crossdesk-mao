@@ -21,8 +21,9 @@ extern "C" {
 typedef void* mao_computer_use_runtime_handle;
 
 // Create a library-owned desktop capability from a trusted bind object. The
-// bind JSON is retained but screen capture and input backends are initialized
-// only when the first display operation is requested.
+// default display backend is lazy. An explicit Windows targetScope="window"
+// reserves the authorized HWND/PID/creation identity at creation, accepts
+// read-only JSON capture and cannot open display or input backends.
 MAO_COMPUTER_USE_RUNTIME_API mao_computer_use_runtime_handle mao_computer_use_runtime_create(const char* bind_json);
 
 // Dispatch one bounded JSON request. The returned UTF-8 JSON buffer belongs to

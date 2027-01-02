@@ -30,6 +30,30 @@ if release.is_file() and release.resolve() != Path(host_path).resolve():
     attempt = subprocess.run([str(release)], input=json.dumps({**target, "op":"bind",
         "protocol":"mao.crossdesk.local/1", "window":window})+"\n", text=True, capture_output=True, timeout=3, **hidden)
     assert attempt.returncode == 1 and json.loads(attempt.stdout)["error"] == "display_selection_unsupported"
+    bind = {**target, "op":"bind", "protocol":"mao.crossdesk.local/1", "targetScope":"window",
+            "readonly":True, "window":window, "structure":True}
+    for invalid, error in [
+        ({"agent":True}, "window_read_only"),
+        ({"readonly":False}, "window_read_only"),
+        ({"window":{**window, "created":str(int(created)+1)}}, "window_changed"),
+    ]:
+        attempt = subprocess.run([str(release)], input=json.dumps({**bind, **invalid})+"\n",
+                                 text=True, capture_output=True, timeout=5, **hidden)
+        assert attempt.returncode == 1 and json.loads(attempt.stdout)["error"] == error
+    requests = [bind, {"op":"capture", "structure":True}, {"op":"grant", "actor":"human", "frame":1},
+                {"op":"input"}, {"op":"capture", "window":window}, {"op":"pause"},
+                {"op":"capture"}, {"op":"revoke", "epoch":2}]
+    stream = "".join(json.dumps({**target, "epoch":1, **message})+"\n" for message in requests)
+    check = subprocess.run([str(release)], input=stream, text=True, capture_output=True, timeout=8, **hidden)
+    assert check.returncode == 0
+    hello, frame, grant, command, swap, pause, stale, final = map(json.loads, check.stdout.splitlines())
+    assert hello["readonly"] and hello["mode"] == "watch" and hello["targetScope"] == "window"
+    assert frame["writer"] == "" and (frame["width"], frame["height"]) == (320, 160)
+    assert frame["elements"] == [{"role":"button", "box":[20,50,100,78], "enabled":True}]
+    assert base64.b64decode(frame["pixels"])[:3] == bytes([201,99,18])
+    assert grant["error"] == command["error"] == "window_read_only"
+    assert swap["error"] == "binding_changed" and stale["error"] == "stale_epoch"
+    assert pause["epoch"] == 2 and final["released"] and final["epoch"] == 3
 foreground = ui.GetForegroundWindow()
 class Point(ctypes.Structure):
     _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
